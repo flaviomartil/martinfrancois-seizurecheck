@@ -196,9 +196,14 @@ impl TierState {
         }
         let over = area.bounds.is_some() && rule.area.is_exceeded(area.pixels, frame_pixels);
         let balanced = if over { frame.balanced() } else { None };
+        // Check whether any red transition is present in the flashing area.
+        // Per ADR 0016 and ADR 0050, red flashes get no relaxed tier because
+        // the guideline asks for particular care with vivid red.
+        let red_transition_present = !frame.red_detections.is_empty()
+            && frame.red_detections.iter().any(|rd| rd.any_transition);
         // The counted area holds its pixels under the reading applied only, and the lenient
         // readings of the tier need each count of its own.
-        let together = if over {
+        let together = if over && !red_transition_present {
             frame.stage.counter.tier_frame(
                 runs_over(frame.stage.transition_limit) - 1,
                 runs_over(self.tier.transition_limit()) - 1,
@@ -213,7 +218,7 @@ impl TierState {
         };
         let area = if let Some((measured, _, _)) = together {
             measured
-        } else if over {
+        } else if over && !red_transition_present {
             frame.area_under_readings(runs_over(frame.stage.transition_limit))
         } else {
             area
