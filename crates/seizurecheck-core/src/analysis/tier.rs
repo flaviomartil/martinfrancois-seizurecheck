@@ -199,7 +199,10 @@ impl TierState {
         // Check whether any red transition is present in the flashing area.
         // Per ADR 0016 and ADR 0050, red flashes get no relaxed tier because
         // the guideline asks for particular care with vivid red.
-        let red_transition_present = !frame.red_detections.is_empty()
+        // only check when the flash area bounds are defined, so that `any_transition`
+        // is evaluated relative to the flashing area rather than the whole frame.
+        let red_transition_present = area.bounds.is_some()
+            && !frame.red_detections.is_empty()
             && frame.red_detections.iter().any(|rd| rd.any_transition);
         // The counted area holds its pixels under the reading applied only, and the lenient
         // readings of the tier need each count of its own.
@@ -220,6 +223,11 @@ impl TierState {
             measured
         } else if over && !red_transition_present {
             frame.area_under_readings(runs_over(frame.stage.transition_limit))
+        } else if red_transition_present && over {
+            // When a vivid red transition is present in the flashing area,
+            // the NHK/JBA relaxed tier does not apply: deny the tier by
+            // clearing the bounds so that `newest.over(area, rule.area)` returns None.
+            FlashArea { pixels: area.pixels, bounds: None }
         } else {
             area
         };
