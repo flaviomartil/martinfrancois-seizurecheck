@@ -391,6 +391,13 @@ fn a_time_range_the_file_does_not_have_gets_no_verdict() {
         &["--from", "1.01", "--to", "1.04"],
         "no frame of the video starts inside the time range",
     );
+    // --from and --to both past the end of the file gives no verdict.
+    assert_refused(
+        &directory,
+        &video,
+        &["--from", &after, "--to", &after],
+        "the time range starts at",
+    );
 }
 
 #[test]
