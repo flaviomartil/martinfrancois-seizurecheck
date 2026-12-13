@@ -12,6 +12,7 @@ the specifications are under [openspec/](../openspec/).
   digests](#standards-digests).
 - To know what a pass does not cover, read
   [what a pass does not cover](what-a-pass-does-not-cover.md).
+- To change a video until each failure passes, read [fixing a failure](fixing-a-failure.md).
 - To see where seizurecheck works differently from the tools before it, with the sources, read
   [what makes seizurecheck different](what-makes-seizurecheck-different.md).
 - To learn how seizurecheck measures a flash and turns the measurement into a verdict, read the
