@@ -244,6 +244,9 @@ made them, real if an area flashes; they count as flashing either way, and the r
 show which
 ```
 
+Without an HTML report, as with `--no-html`, there are no stills to open, and the sentence ends
+instead with `run again with --html PATH to write the report whose stills show which`.
+
 To judge such a failure, open the HTML report and look at the still frames of the failure. If the
 picture only moves between them, as a pan or scrolling text does, and no part of it turns bright
 and dark again, the failure may be the false alarm this section describes. The verdict stays a
