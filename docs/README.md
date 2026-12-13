@@ -385,7 +385,10 @@ The program:
   standard, narrowed by ADR 0158 and ADR 0329
 - [ADR 0154](adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md): `--from` and
   `--to` check a time range, and every output says that its verdicts cover the range only,
-  narrowed by ADR 0355 and ADR 0362
+  narrowed by ADR 0355, ADR 0362 and ADR 0395
+- [ADR 0395](adr/0395-a-range-that-ends-after-the-file-checks-to-the-end.md): a range that ends
+  after the end of the file checks to the end and states the end of the file, while a range that
+  starts after it still gets no verdict
 - [ADR 0033](adr/0033-no-telemetry.md): no telemetry
 - [ADR 0029](adr/0029-the-first-name-joined-pse-and-check-in-one-word.md): the first name, superseded by ADR 0328
 - [ADR 0328](adr/0328-the-name-is-seizurecheck.md): the name is seizurecheck, with the tagline "find

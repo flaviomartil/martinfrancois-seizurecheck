@@ -443,7 +443,8 @@ the summary says the fields were not measured.
 `--from TIME` and `--to TIME` check only the part of the file between the two times, counted
 from its first frame and both included. A time is seconds, such as `90` or `90.5`, minutes and
 seconds, such as `1:30.5`, or hours, minutes and seconds, such as `1:01:30`. Either option can be
-left out: `--from 5:00` checks from 5 minutes to the end, `--to 30` the first 30 seconds. A frame
+left out: `--from 5:00` checks from 5 minutes to the end, `--to 30` the first 30 seconds. A `--to`
+after the end of the file checks to the end, and the summary says where the file ends. A frame
 counts as inside the range by the time it starts, the time the reports give it.
 
 ```sh
@@ -496,7 +497,7 @@ The frames before the range are decoded and skipped, so a check of a range near 
 file still takes the time to decode the file up to there. Decoding stops after the margin and the
 few frames the decoder reads ahead, so seizurecheck does not see damage later in the file, and the
 JSON report gives no duration for the file. A range that ends where it starts or before, or that
-starts or ends after the end of the file, gets no verdict and exit code 2.
+starts at or after the end of the file, gets no verdict and exit code 2.
 
 ## How many threads the analysis takes
 
