@@ -1646,29 +1646,28 @@ fn a_damaged_field_picture_gets_no_verdict() {
 }
 
 #[test]
-fn an_interlaced_file_the_field_model_does_not_admit_is_measured_as_frames_with_the_field_note() {
+fn a_file_coded_as_two_field_pictures_is_measured_on_the_fields() {
+    // The order comes from the parity of the first coded field picture, and the timing,
+    // raster and chroma rows are checked against the field model of ADR 0264.
     let output = seizurecheck([
         fixture("mpeg2-field-pictures-bottom-first.ts").as_os_str(),
         "--json".as_ref(),
         "-".as_ref(),
     ]);
 
-    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let report = support::json(&output);
-    assert!(report.get("presentation").is_none());
+    let presentation = report["presentation"].clone();
     assert_eq!(
-        report["fields_not_measured"],
-        "seizurecheck does not read the field timing of this file (the MPEG-2 headers of a \
-         picture state no frame rate seizurecheck reads, a display size other than the coded \
-         size or 4:2:0 chroma not laid out by field, or the picture is coded as two field \
-         pictures)"
+        presentation["source_field_order"], "bottom-field-first",
+        "{report}"
     );
+    assert_eq!(presentation["source_pictures"], 10, "{report}");
+    assert_eq!(presentation["samples"], 20, "{report}");
+    assert!(report.get("fields_not_measured").is_none(), "{report}");
     assert_eq!(
         report["not_checked"],
-        serde_json::json!([
-            "flashes on an object that moves across the picture",
-            "flashes between the two fields of an interlaced frame"
-        ])
+        serde_json::json!(["flashes on an object that moves across the picture"])
     );
 }
 

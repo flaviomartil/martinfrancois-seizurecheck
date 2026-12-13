@@ -239,6 +239,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0391](adr/0391-replay-patterns-from-an-empty-map.md) records when detailed pattern checks can start later in the file.
 - [ADR 0392](adr/0392-check-motion-history-before-shortening-pattern-replay.md) records what proves that older motion history no longer affects a result.
 - [ADR 0394](adr/0394-share-the-worker-pool-with-pattern-scans.md) records how independent spatial checks use the same threads as flash analysis.
+- [ADR 0395](adr/0395-the-field-model-admits-mpeg-2-field-pictures.md) records that the field model takes the order of a frame coded as two field pictures from the first coded field picture.
 - [ADR 0376](adr/0376-reuse-pattern-measurements-on-repeated-pictures.md): repeated pictures reuse their frame maps while pattern and motion windows advance
 - [ADR 0359](adr/0359-the-frame-map-built-one-direction-at-a-time-may-take-2-6-percent-more-time.md): the frame map built one direction at a time may take the 2.6% more time measured on four threads on the fast cuts clip, an exception to the 1% rule for this change only
 - [ADR 0190](adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md): the Trace tests start workers in proportion to the test memory limit

@@ -818,6 +818,11 @@ samples. Why a frame of two field pictures
 is read, and what stays refused:
 `docs/adr/0307-a-frame-coded-as-two-field-pictures-is-read-when-one-packet-holds-both.md`.
 
+The streams that a container gives a source time to, the transport stream and MXF and MOV, are
+also measured on their fields by the field model: the order is the order of the first coded
+field picture, and the timing, raster and chroma rows are checked as for stored pictures.
+`docs/adr/0395-the-field-model-admits-mpeg-2-field-pictures.md`.
+
 ## Lengths and names that contradict the file
 
 The five AVI files are copies of `unstated-length-written-to-a-pipe.avi`, three Motion JPEG

@@ -1122,19 +1122,27 @@ impl Block {
             return None;
         }
         let rate = frame_rate(self.rate)?;
+        // The order of a frame coded as two field pictures is the order of the first of
+        // its field pictures: the parity of that first field picture, M2 6.1.1.4.1.
+        let field_order = match coding.field {
+            Some(Parity::Top) => FieldOrder::TopFieldFirst,
+            Some(Parity::Bottom) => FieldOrder::BottomFieldFirst,
+            None if coding.progressive_frame => FieldOrder::Progressive,
+            None => {
+                if coding.top_field_first {
+                    FieldOrder::TopFieldFirst
+                } else {
+                    FieldOrder::BottomFieldFirst
+                }
+            }
+        };
         Some(MpegPresentation {
             raster,
             period: Rational {
                 numerator: rate.denominator,
                 denominator: rate.numerator,
             },
-            field_order: if coding.progressive_frame {
-                FieldOrder::Progressive
-            } else if coding.top_field_first {
-                FieldOrder::TopFieldFirst
-            } else {
-                FieldOrder::BottomFieldFirst
-            },
+            field_order,
             chroma_field_layout: if self.chroma_420 && !coding.progressive_frame {
                 ChromaFieldLayout::AlternateFieldRows420
             } else {
@@ -1437,12 +1445,9 @@ impl Syntax {
             let (coding, centered) = picture_coding(&mut units, &mut after, coding_type, shape)?;
             repeats = coding.repeat_first_field;
             first_field = FirstField::of(coding.field, reference, coding_type, forward_reference);
-            // The proof of presentation is for frame pictures: ADR 0264.
-            if centered
-                && !repeats
-                && first_field.is_none()
-                && forward_reference == ForwardReference::InTheStream
-            {
+            // The proof of presentation is for frame pictures, and for the first field
+            // picture of a frame coded as two field pictures.
+            if centered && !repeats && forward_reference == ForwardReference::InTheStream {
                 presentation = self
                     .last
                     .as_ref()
@@ -4692,15 +4697,19 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_of_two_field_pictures_has_no_proof_of_its_presentation() {
-        // The field presentation of ADR 0264 has its proof for frame pictures only.
+    fn a_frame_of_two_field_pictures_has_a_proof_of_its_presentation() {
+        // The order of a frame coded as two field pictures is the order of the first of
+        // its field pictures, the parity of that first field picture.
         let mut syntax = Syntax::default();
         syntax
             .packet(&first_of_fields(&interlaced_frame(0, I)))
             .unwrap();
         assert!(syntax.presentation().is_some());
         syntax.packet(&fields(1, P, P)).unwrap();
-        assert_eq!(syntax.presentation(), None);
+        let presentation = syntax
+            .presentation()
+            .expect("a frame of two field pictures");
+        assert_eq!(presentation.field_order, FieldOrder::TopFieldFirst);
     }
 
     #[test]
