@@ -42,7 +42,10 @@ only on failures for luminance flashes, already goes to the summary, the JSON an
 and already carries the words that tell a reader what the numbers mean. The JSON report's
 `balanced_transitions` gains a `motion` object with the transitions it found, their share and the
 reading `motion-over-non-repeating-content`, or null when it found none. The HTML report and the
-summary add the share and the reading to the sentence they already print.
+summary add the share and the reading to the sentence they already print. The share is a share of
+the failure's transitions, the same count the balanced share divides by, not a share of an area:
+a pixel that changes in several frames contributes one transition per frame, so the reports say
+"transitions" wherever they print it.
 
 The measurement reads the luminance of the frames the detection kept, in the bands of 16 rows.
 Each tile of a quarter of a box compares a small set of shifts with the frame before, keeps the
@@ -52,7 +55,10 @@ frame matches it within a quarter of the critical difference.
 
 The note names no interpretation of the rule set and does not rest on one: the reading is
 informational and no lenient reading is evaluated for it. No analysis version rises, because no
-verdict can change.
+verdict can change. The JSON schema stays at 1.0 and no analysis version rises before the first
+release ([ADR 0329](0329-the-version-numbers-restart-at-the-first-release.md)), even though
+`BalancedTransitions::new` gains the motion count and the report gains the `motion` field; no
+earlier format is kept readable.
 
 ### Consequences
 
@@ -71,3 +77,37 @@ verdict can change.
 * `cargo test -p seizurecheck-report --test json` and `--test html` check the report form.
 * The motion path reads only frames of a failure, and the bands combine in their order, so the
   numbers do not depend on the thread count.
+
+## Pros and Cons of the Options
+
+### A new top-level `motion` field on each failure
+
+A new field would put the motion numbers beside the failure's measured values instead of inside
+the balanced-transitions note.
+
+* Good, because its name would not tie the numbers to balance, which they do not measure.
+* Bad, because every reporter, the summary, the JSON schema and the HTML report would each need a
+  new place for it, and the failure would carry two notes that say similar things.
+
+### The motion share beside the balanced transitions
+
+The motion share sits in the balanced-transitions object and extends the sentence that already
+prints the balanced share in the summary, the JSON and the HTML report.
+
+* Good, because that note already runs only on failures for luminance flashes, already reaches
+  every report form, and already carries the words that tell a reader what the numbers mean.
+* Good, because no verdict, failure, area or count changes, and a passing analysis pays nothing.
+* Bad, because the share sits under `balanced_transitions`, whose name speaks of balance.
+* Bad, because the repeat test cannot tell a blurred laser grid from non-repeating content, so
+  the note can be silent or low on a real hazard.
+
+### A new interpretation with its own listing
+
+A new interpretation would name the reading in the failure's interpretation list, like the
+reading that motion counts as flashing.
+
+* Good, because a reader could look the reading up beside the other interpretations a verdict
+  rests on.
+* Bad, because the note rests on no interpretation and changes no verdict, so listing it there
+  would say it decided something it does not.
+* Bad, because a lenient reading would have to be evaluated for it, and none is defined.

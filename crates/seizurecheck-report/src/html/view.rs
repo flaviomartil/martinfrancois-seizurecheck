@@ -1060,8 +1060,8 @@ pub(crate) fn balanced_transitions(failure: &Failure) -> Option<String> {
     if let Some(motion) = balanced.motion {
         let _ = write!(
             words,
-            ", and {}% of the failing area looks like motion over content that does not repeat \
-             within five steps along it (motion-over-non-repeating-content)",
+            ", and {}% of the transitions of this failure look like motion over content that \
+             does not repeat within five steps along it (motion-over-non-repeating-content)",
             format::percent_rounded_down(motion.transitions, balanced.transitions)
         );
     }
