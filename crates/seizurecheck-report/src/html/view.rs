@@ -1053,10 +1053,18 @@ pub(crate) fn balanced_transitions(failure: &Failure) -> Option<String> {
         return None;
     }
     let balanced = failure.balanced_transitions?;
-    Some(format!(
+    let mut words = format!(
         "{}% of the transitions of this failure are balanced",
         format::percent_rounded_down(balanced.balanced, balanced.transitions)
-    ))
+    );
+    if let Some(motion) = balanced.motion {
+        words.push_str(&format!(
+            ", and {}% of the failing area looks like motion over content that does not repeat \
+             within five steps along it (motion-over-non-repeating-content)",
+            format::percent_rounded_down(motion.transitions, balanced.transitions)
+        ));
+    }
+    Some(words)
 }
 
 /// Decimals of a stripe period in pixels, which comes in steps of 1/16 pixel.

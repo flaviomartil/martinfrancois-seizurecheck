@@ -1508,3 +1508,15 @@ c /b/pattern_speed --threads 4 --picture "binary noise per pixel" --frames 30
 c /b/analysis_speed "all six" --threads 4 --content sRGB --picture flashing --frames 30
 c /b/seizurecheck --threads 4 --no-html --json /b/out/fast-cuts.json /footage/big-buck-bunny-fast-cuts-1080p30.mp4
 ```
+
+### The motion note on a failing file
+
+The motion share runs only on the frames of a failure for luminance flashes, in the same bands of
+16 rows as the rest of the frame's work, so a passing analysis pays nothing for it. Each tile of
+32 pixels at 1920 by 1080 compares at most 12 candidate shifts with the frame before, and samples
+10 positions for a repeat within five steps.
+
+The sixth attempt of issue 37 measured its motion step at 46% more processor time and 130% more
+wall time on the whole film Tears of Steel at 720p when the step ran on one thread. Here the step
+runs on the analysis threads. A measurement of this implementation's own cost on a failing file
+is not recorded yet.

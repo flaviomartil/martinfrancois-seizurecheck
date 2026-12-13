@@ -92,6 +92,7 @@ fn reported(analysis: &Analysis) -> Reported {
     let BalancedTransitions {
         transitions,
         balanced,
+        ..
     } = failure
         .balanced_transitions
         .expect("a failure with transitions");
@@ -550,6 +551,7 @@ fn a_failure_with_fewer_transitions_than_a_box_has_pixels_has_no_balanced_transi
         Some(BalancedTransitions {
             transitions: 16_384,
             balanced: 0,
+            motion: 0,
         })
     );
     assert_eq!(trace_patch(16_383), None);

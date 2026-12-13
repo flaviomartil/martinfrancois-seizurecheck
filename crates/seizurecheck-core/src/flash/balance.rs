@@ -14,7 +14,9 @@
 
 use super::counting::WithRuns;
 use super::detection::Direction;
+use super::history::History;
 use crate::bands::Bands;
+use crate::flash::clock::FrameNumber;
 use crate::rule_set::BalanceLimit;
 use crate::viewing_condition::ViewingCondition;
 
@@ -67,6 +69,10 @@ pub struct BalancedTransitions {
     pub transitions: u64,
     /// Those of them in boxes that balance.
     pub balanced: u64,
+    /// Those of them whose change a shift of the frame before explains, over
+    /// content that does not repeat within five steps along the shift. This
+    /// is the sixth attempt of issue 37, measured without deciding anything.
+    pub motion: u64,
 }
 
 impl BalancedTransitions {
@@ -86,6 +92,7 @@ impl BalancedTransitions {
         Self {
             transitions: self.transitions + other.transitions,
             balanced: self.balanced + other.balanced,
+            motion: self.motion + other.motion,
         }
     }
 
@@ -159,11 +166,18 @@ impl Boxes {
     /// holds the admitted transitions of the frame and `over` says which
     /// pixels are in the flash area. `None` when no pixel of the flash area
     /// has a transition.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the frame's flash area, transitions, luminance history and the shift tolerance are one measurement"
+    )]
     pub(crate) fn measure(
         self,
         over: WithRuns<'_>,
         transitions: &[Option<Direction>],
         bands: &Bands,
+        luminance: &History<u32>,
+        number: FrameNumber,
+        residual: u32,
     ) -> Option<BalancedTransitions> {
         assert_eq!(
             bands.width(),
@@ -175,22 +189,33 @@ impl Boxes {
             .zip(bands.of(transitions))
             .enumerate()
             .collect();
+        let previous = luminance.since(number.saturating_sub(1)).next();
         let of_bands = bands.run(jobs, |(band, (over, transitions))| {
-            self.count(Bands::first_row(band), over, transitions)
+            self.count(
+                Bands::first_row(band),
+                over,
+                transitions,
+                luminance.now(),
+                previous,
+                residual,
+            )
         });
         // A box can lie in several bands, so the boxes of all bands are added
         // up before any is held against the limit. Counts add up the same
         // way in any order; the bands are combined in theirs.
         let mut boxes = vec![OfBox::default(); self.columns * self.rows];
-        for (first_box, of_band) in of_bands {
+        let mut motion = 0;
+        for (first_box, of_band, of_band_motion) in of_bands {
             for (of_box, of_band) in boxes[first_box..].iter_mut().zip(of_band) {
                 of_box[0] += of_band[0];
                 of_box[1] += of_band[1];
             }
+            motion += of_band_motion;
         }
         let mut found = BalancedTransitions {
             transitions: 0,
             balanced: 0,
+            motion,
         };
         for [rising, falling] in boxes {
             let of_box = u64::from(rising) + u64::from(falling);
@@ -211,7 +236,10 @@ impl Boxes {
         first_row: usize,
         over: WithRuns<'_>,
         transitions: &[Option<Direction>],
-    ) -> (usize, Vec<OfBox>) {
+        current: &[u32],
+        previous: Option<&[u32]>,
+        residual: u32,
+    ) -> (usize, Vec<OfBox>, u64) {
         let first_box_row = first_row / self.side;
         let rows = transitions.len() / self.width;
         let box_rows = (first_row + rows).div_ceil(self.side) - first_box_row;
@@ -235,7 +263,170 @@ impl Boxes {
                 }
             }
         }
-        (first_box_row * self.columns, boxes)
+        let motion = previous.map_or(0, |previous| {
+            self.motion(
+                first_row,
+                transitions.len() / self.width,
+                over,
+                transitions,
+                current,
+                previous,
+                residual,
+            )
+        });
+        (first_box_row * self.columns, boxes, motion)
+    }
+
+    /// How many transitions of the flash area in this band a shift of the
+    /// frame before explains, over content that does not repeat within five
+    /// steps along the shift.
+    ///
+    /// Each tile of the band is matched against the frame before at a small
+    /// set of shifts. The best shift must leave a mean difference within
+    /// `residual`. The tile repeats when the picture five steps or fewer
+    /// along or against the shift matches it within the same difference, and
+    /// a repeating tile explains nothing. This is the sixth attempt of issue
+    /// 37 without its vetoes; it informs a reader and decides no verdict.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one band's picture, its flash area, transitions and the shift tolerance"
+    )]
+    fn motion(
+        self,
+        first_row: usize,
+        rows: usize,
+        over: WithRuns<'_>,
+        transitions: &[Option<Direction>],
+        current: &[u32],
+        previous: &[u32],
+        residual: u32,
+    ) -> u64 {
+        let width = self.width;
+        let over_rows: Vec<WithRuns<'_>> = over.every(width).collect();
+        let tile = (self.side / 4).max(4);
+        let step = (tile / 2).max(1);
+        let shifts: Vec<(isize, isize)> = {
+            let s = isize::try_from(step).expect("a shift fits");
+            let mut shifts = vec![
+                (s, 0),
+                (-s, 0),
+                (0, s),
+                (0, -s),
+                (2 * s, 0),
+                (-2 * s, 0),
+                (0, 2 * s),
+                (0, -2 * s),
+                (s, s),
+                (-s, s),
+                (s, -s),
+                (-s, -s),
+            ];
+            shifts.dedup();
+            shifts
+        };
+        let mut explained = 0;
+        for x0 in (0..width).step_by(tile) {
+            let x1 = (x0 + tile).min(width);
+            let mut best: Option<((isize, isize), u64)> = None;
+            for &(dx, dy) in &shifts {
+                let (mut sum, mut count) = (0u64, 0u64);
+                for row in 0..rows {
+                    let y = first_row + row;
+                    let Some(other) = y.checked_add_signed(dy) else {
+                        continue;
+                    };
+                    if other >= current.len() / width {
+                        continue;
+                    }
+                    for x in x0..x1 {
+                        let Some(other_x) = x.checked_add_signed(dx) else {
+                            continue;
+                        };
+                        if other_x >= width {
+                            continue;
+                        }
+                        let (here, there) = (y * width + x, other * width + other_x);
+                        if here >= current.len() || there >= previous.len() {
+                            continue;
+                        }
+                        sum += u64::from(current[here].abs_diff(previous[there]));
+                        count += 1;
+                    }
+                }
+                if count < u64::try_from((x1 - x0) * rows / 2).unwrap_or(0) {
+                    continue;
+                }
+                let mean = sum / count.max(1);
+                if best.is_none_or(|(_, best_mean)| mean < best_mean) {
+                    best = Some(((dx, dy), mean));
+                }
+            }
+            let Some(((dx, dy), mean)) = best else {
+                continue;
+            };
+            if mean > u64::from(residual) {
+                continue;
+            }
+            let sample = |ox: isize, oy: isize| {
+                let (mut sum, mut count) = (0u64, 0u64);
+                for row in (0..rows).step_by(4) {
+                    let y = first_row + row;
+                    let Some(other) = y.checked_add_signed(oy) else {
+                        continue;
+                    };
+                    if other >= current.len() / width {
+                        continue;
+                    }
+                    for x in (x0..x1).step_by(4) {
+                        let Some(other_x) = x.checked_add_signed(ox) else {
+                            continue;
+                        };
+                        if other_x >= width {
+                            continue;
+                        }
+                        let (here, there) = (y * width + x, other * width + other_x);
+                        if here >= current.len() || there >= current.len() {
+                            continue;
+                        }
+                        sum += u64::from(current[here].abs_diff(current[there]));
+                        count += 1;
+                    }
+                }
+                (count >= 4).then(|| sum / count.max(1))
+            };
+            let repeats = (1..=5isize).any(|k| {
+                [sample(dx * k, dy * k), sample(-dx * k, -dy * k)]
+                    .into_iter()
+                    .flatten()
+                    .any(|mean| mean <= u64::from(residual))
+            });
+            if repeats {
+                continue;
+            }
+            for row in 0..rows {
+                let y = first_row + row;
+                let Some(other) = y.checked_add_signed(dy) else {
+                    continue;
+                };
+                for x in x0..x1 {
+                    let Some(other_x) = x.checked_add_signed(dx) else {
+                        continue;
+                    };
+                    let here = y * width + x;
+                    let there = other * width + other_x;
+                    if transitions[row * width + x].is_none() || !over_rows[row].has(x) {
+                        continue;
+                    }
+                    if here < current.len()
+                        && there < previous.len()
+                        && u64::from(current[here].abs_diff(previous[there])) <= u64::from(residual)
+                    {
+                        explained += 1;
+                    }
+                }
+            }
+        }
+        explained
     }
 }
 
@@ -266,6 +457,7 @@ mod tests {
             BalancedTransitions {
                 transitions,
                 balanced,
+                motion: 0,
             }
             .name_the_interpretation()
         };
@@ -288,6 +480,7 @@ mod tests {
             Some(BalancedTransitions {
                 transitions,
                 balanced: transitions,
+                motion: 0,
             })
         };
         assert_eq!(boxes.at_least_a_box(of(128 * 128)), of(128 * 128));
@@ -304,6 +497,7 @@ mod tests {
         let some = BalancedTransitions {
             transitions: 5,
             balanced: 2,
+            motion: 1,
         };
         assert_eq!(BalancedTransitions::sum(None, None), None);
         assert_eq!(BalancedTransitions::sum(Some(some), None), Some(some));
@@ -313,6 +507,7 @@ mod tests {
             Some(BalancedTransitions {
                 transitions: 10,
                 balanced: 4,
+                motion: 2,
             })
         );
     }
