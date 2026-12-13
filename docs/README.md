@@ -805,6 +805,8 @@ text is stored in the repository; ISO is restated, never quoted.
 
 - [Linear transfer](research/linear-transfer.md): why the linear tag alone does not establish a
   display-light model.
+- [The colour tags issue 15 still refuses](research/remaining-colour-refusals.md): each remaining
+  primaries, transfer and matrix code with the clause that defines it and why it has no verdict.
 
 Facts gathered for the design, each with the date gathered, how it was gathered, and VERIFIED or
 UNVERIFIED marks.

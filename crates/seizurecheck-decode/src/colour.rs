@@ -753,6 +753,70 @@ mod tests {
         );
     }
 
+    /// The tags [issue 15](https://github.com/martinfrancois/seizurecheck/issues/15) has
+    /// left. Each has no display or reconstruction model yet, see
+    /// `docs/research/remaining-colour-refusals.md`. Accepting one without its own decision
+    /// record and fixtures would make this test fail.
+    #[test]
+    fn the_tags_that_remain_refused_are_refused_by_name() {
+        let refused = |tags| describe(Components::YCbCr, tags, 1080).unwrap_err();
+        let unsupported = |property, tag: &str| DecodeError::UnsupportedColour {
+            property,
+            tag: tag.to_owned(),
+        };
+        for (tag, name) in [
+            (color::Primaries::BT470M, "bt470m"),
+            (color::Primaries::Film, "film"),
+            (color::Primaries::SMPTE428, "smpte428"),
+            (color::Primaries::EBU3213, "ebu3213"),
+        ] {
+            assert_eq!(
+                refused(Tags {
+                    primaries: Tag::Named(tag),
+                    ..UNTAGGED
+                }),
+                unsupported(ColourProperty::Primaries, name),
+                "{name}"
+            );
+        }
+        for (tag, name) in [
+            (color::TransferCharacteristic::Linear, "linear"),
+            (color::TransferCharacteristic::Log, "log100"),
+            (color::TransferCharacteristic::LogSqrt, "log316"),
+            (color::TransferCharacteristic::IEC61966_2_4, "iec61966-2-4"),
+            (color::TransferCharacteristic::BT1361_ECG, "bt1361e"),
+            (color::TransferCharacteristic::SMPTE428, "smpte428"),
+        ] {
+            assert_eq!(
+                refused(Tags {
+                    transfer: Tag::Named(tag),
+                    ..UNTAGGED
+                }),
+                unsupported(ColourProperty::TransferFunction, name),
+                "{name}"
+            );
+        }
+        for (tag, name) in [
+            (color::Space::SMPTE240M, "smpte240m"),
+            (color::Space::SMPTE2085, "smpte2085"),
+            (color::Space::ChromaDerivedNCL, "chroma-derived-nc"),
+            (color::Space::ChromaDerivedCL, "chroma-derived-c"),
+            (color::Space::ICTCP, "ictcp"),
+            (color::Space::IPT_C2, "ipt-c2"),
+            (color::Space::YCGCO_RE, "ycgco-re"),
+            (color::Space::YCGCO_RO, "ycgco-ro"),
+        ] {
+            assert_eq!(
+                refused(Tags {
+                    space: Tag::Named(tag),
+                    ..UNTAGGED
+                }),
+                unsupported(ColourProperty::Matrix, name),
+                "{name}"
+            );
+        }
+    }
+
     #[test]
     fn tags_are_written_in_words() {
         let tags = Tags {
