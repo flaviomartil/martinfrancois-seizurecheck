@@ -539,11 +539,7 @@ impl Mapping<'_> {
     ) -> Result<report::BalancedTransitions, MappingError> {
         NonZeroU64::new(balanced.transitions)
             .and_then(|transitions| {
-                report::BalancedTransitions::new(
-                    transitions,
-                    balanced.balanced,
-                    balanced.motion,
-                )
+                report::BalancedTransitions::new(transitions, balanced.balanced, balanced.motion)
             })
             .ok_or_else(|| {
                 error(format!(
@@ -1285,6 +1281,11 @@ mod tests {
             "BalancedTransitions",
             "balanced",
             "the balanced ones of them",
+        ),
+        (
+            "BalancedTransitions",
+            "motion",
+            "the share that looks like motion over content that does not repeat",
         ),
         ("Warning", "kind", "the warning's kind"),
         ("Warning", "clause", "the clause"),

@@ -561,20 +561,21 @@ impl CountedFrame<'_> {
                 }
                 Detection::Red(_) => None,
             };
-            let (luminance, residual) = detection.map_or(
-                (&self.photometries[0].luminance, 1),
-                |detection| {
+            let (luminance, residual) =
+                detection.map_or((&self.photometries[0].luminance, 1), |detection| {
                     let units = u64::from(detection.critical_difference.least_change_cd_m2)
                         * u64::from(crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
                     let residual = u32::try_from((units / 4).max(1)).unwrap_or(u32::MAX);
-                    (
-                        &self.photometries[detection.photometry].luminance,
-                        residual,
-                    )
-                },
-            );
-            self.boxes
-                .measure(over, admitted, self.bands, luminance, self.counted.number, residual)
+                    (&self.photometries[detection.photometry].luminance, residual)
+                });
+            self.boxes.measure(
+                over,
+                admitted,
+                self.bands,
+                luminance,
+                self.counted.number,
+                residual,
+            )
         });
         self.balanced_cache = BalancedCache::Measured(computed);
         computed

@@ -1058,11 +1058,12 @@ pub(crate) fn balanced_transitions(failure: &Failure) -> Option<String> {
         format::percent_rounded_down(balanced.balanced, balanced.transitions)
     );
     if let Some(motion) = balanced.motion {
-        words.push_str(&format!(
+        let _ = write!(
+            words,
             ", and {}% of the failing area looks like motion over content that does not repeat \
              within five steps along it (motion-over-non-repeating-content)",
             format::percent_rounded_down(motion.transitions, balanced.transitions)
-        ));
+        );
     }
     Some(words)
 }

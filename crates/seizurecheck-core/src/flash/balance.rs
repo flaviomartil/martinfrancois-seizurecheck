@@ -166,10 +166,6 @@ impl Boxes {
     /// holds the admitted transitions of the frame and `over` says which
     /// pixels are in the flash area. `None` when no pixel of the flash area
     /// has a transition.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the frame's flash area, transitions, luminance history and the shift tolerance are one measurement"
-    )]
     pub(crate) fn measure(
         self,
         over: WithRuns<'_>,
@@ -289,7 +285,8 @@ impl Boxes {
     /// 37 without its vetoes; it informs a reader and decides no verdict.
     #[expect(
         clippy::too_many_arguments,
-        reason = "one band's picture, its flash area, transitions and the shift tolerance"
+        clippy::too_many_lines,
+        reason = "one band's picture, its flash area, transitions and the shift tolerance, matched at each shift"
     )]
     fn motion(
         self,
