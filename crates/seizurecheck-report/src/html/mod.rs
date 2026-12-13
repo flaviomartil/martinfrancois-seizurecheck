@@ -178,10 +178,9 @@ impl Time {
 
 impl TimeRange {
     /// The note the HTML report starts with, for example "Only part of the file was checked:
-    /// from 0:02.00 to 0:05.00. seizurecheck read from 0:00.85, so that the flashes and patterns
-    /// just before the range count. Each verdict covers this time range only and says nothing
-    /// about the rest of the file. A check of the whole file can give another result in this time
-    /// range."
+    /// from 0:02.00 to 0:05.00. seizurecheck read from 0:00.85 before the range. Each verdict
+    /// covers this time range only and says nothing about the rest of the file. A check of
+    /// the whole file can give another result in this time range."
     #[must_use]
     pub fn in_words(self) -> String {
         view::time_range_note(self)
