@@ -37,7 +37,7 @@ transfer, matrix or range; each stays independent.
 | 10 | `log316` | A logarithmic camera curve, 100 times the square root of 10 to 1. | Same as code 9. |
 | 11 | `iec61966-2-4` | The xvYCC transfer of extended-gamut Y'CbCr. | It describes a wider code domain than the SDR television display model assumes. |
 | 12 | `bt1361e` | The BT.1361 extended colour gamut curve. | It has a different toe and head room from the BT.709 curve the SDR model reads. |
-| 17 | `smpte428` | A 2.6 power with head room, referenced to a 48 cd/m2 white for digital cinema. | It would need its own photometric model at that white, like cinema-white P3 has for SDR and PQ (ADR 0278). |
+| 17 | `smpte428` | A 2.6 power scaled so ordinary reference white is 48 cd/m2, with headroom above that white, for digital cinema. | It would need its own photometric model at that white, like cinema-white P3 has for SDR and PQ (ADR 0278). |
 
 Transfer codes 1, 4, 5, 6, 7, 13, 14, 15, 16 and 18 (BT.709; gamma 2.2; gamma 2.8;
 SMPTE 170M; SMPTE 240M; sRGB; BT.2020 at 10 and 12 bits; PQ; and HLG) are accepted as
@@ -51,47 +51,97 @@ record.
 | Code | Name | What the standard gives | Why there is no verdict |
 | --- | --- | --- | --- |
 | 7 | `smpte240m` | The SMPTE 240M Y'CbCr matrix. | Its coefficients are not the BT.601 ones the core describes for matrix codes 5 and 6, and the core has no matrix variant for it. Accepting transfer and primaries code 7 does not accept this matrix. |
-| 11 | `smpte2085` | Y'D'zD'x, a constant-luminance matrix for HDR. | It needs its own reconstruction curve, as matrix 10 has one (ADR 0279), and primaries. |
-| 12 | `chroma-derived-nc` | Non-constant-luminance Y'CbCr whose coefficients come from the stated primaries. | The conversion takes no primaries argument, so it cannot derive them; the frame model stores only the matrix. |
-| 13 | `chroma-derived-c` | Constant-luminance Y'CbCr whose coefficients come from the stated primaries. | Same as code 12, plus the reconstruction curve of matrix 10. |
-| 14 | `ictcp` | ICtCp, the cone-opponent representation of ITU-R BT.2100. | It has a matrix of its own in BT.2100, defined for PQ and HLG, and no variant in the frame model. |
-| 15 | `ipt-c2` | IPT-C2. | No conversion and no primaries interpretation exist in the core. |
-| 16, 17 | `ycgco-re`, `ycgco-ro` | Reversible YCgCo with a bit-depth expansion. | Their components have unequal depths, which the frame model refuses; only equal-depth YCgCo is read (ADR 0275). |
+| 11 | `smpte2085` | Y'D'zD'x, the SMPTE ST 2085 colour-difference form for HDR XYZ signals. | It needs an XYZ reconstruction and primaries interpretation of its own. The frame model stores R'G'B' or Y'CbCr, and the decoder refuses XYZ pixel formats by name. |
+| 12 | `chroma-derived-nc` | Non-constant-luminance Y'CbCr whose coefficients come from the stated primaries (H.273 section 8.3, equations 39 to 44). | The conversion takes no primaries argument, so it cannot derive them; the frame model stores only the matrix. |
+| 13 | `chroma-derived-c` | Constant-luminance Y'CbCr whose coefficients come from the stated primaries (equations 39 to 44, with the constant-luminance equations 66 to 75). | Same as code 12, plus a constant-luminance reconstruction curve of its own. |
+| 14 | `ictcp` | ICtCp, the cone-opponent representation of ITU-R BT.2100. H.273 section 8.3 gives separate equation sets for PQ (transfer 16) and HLG (transfer 18). | The core implements neither equation set, and no variant for it exists in the frame model. |
+| 15 | `ipt-c2` | IPT-C2, a PQ-based opponent form. | No conversion and no primaries interpretation exist in the core. |
+| 16, 17 | `ycgco-re`, `ycgco-ro` | Reversible YCgCo-R, with a wider chroma depth than luma: an even addition of bits for code 16, an odd addition for code 17. | Their components have unequal depths, which the frame model refuses; only equal-depth YCgCo is read (ADR 0275). |
 
-Matrix codes 0 (identity for R'G'B'), 1 (BT.709), 4 (FCC), 5 and 6 (the two BT.601 tags), 8
-(YCgCo), 9 (BT.2020 non-constant) and 10 (BT.2020 constant, only with transfer codes 1, 6, 14 or
-15, see Combinations) are accepted.
+Matrix codes 0 (identity for R'G'B' storage only; on Y'CbCr components the decoder refuses it by
+the name `gbr`), 1 (BT.709), 4 (FCC), 5 and 6 (the two BT.601 tags), 8 (YCgCo), 9 (BT.2020
+non-constant) and 10 (BT.2020 constant, only with transfer codes 1, 6, 14 or 15, see
+Combinations) are accepted.
+
+## Reserved, unspecified and unlisted codes
+
+Unspecified (code 2 in each property) is not a refusal. The decoder fills it in by the rule of
+ADR 0075, except where a stated matrix needs more: matrix 10 needs an explicit transfer code,
+and FCC and YCgCo need stated primaries. Reserved codes 0 and 3 for primaries and transfers,
+and code 3 for matrices, are refused by the name `reserved`. So are the other reserved ranges
+of Tables 2 to 4 (primaries 13 to 21 and 23 to 255, transfers 19 to 255, matrices 18 to 255)
+and any number with no enumerator in the decoder lists: the decoder refuses those as that
+number. Range has no named refusal: narrow (1) and full (2) are taken as stated, 0 is
+unspecified, and any other number is refused as that number.
 
 ## Combinations
 
 A refused tag stays refused in combination unless a record says otherwise: an accepted partner
-tag does not supply the model the refused one needs (ADR 0075).
+tag does not supply the model the refused one needs (ADR 0075). One decoder rule bounds that
+sentence. Frames stored as R'G'B', including grey frames that state the identity matrix, take
+the identity matrix whatever matrix tag they state, so a refused matrix tag alone does not
+refuse R'G'B' storage. A refused primaries or transfer tag still refuses such frames.
 
-* BT.2020 constant luminance (matrix 10) with a transfer outside codes 1, 6, 14 and 15: refused,
-  including a missing transfer and codes 4, 5, 7, 13, 16 and 18, which other matrices accept.
-  Only an explicit 1, 6, 14 or 15 selects the shared reconstruction curve this matrix needs
-  before its samples reach photometry; grouping the other curves as SDR video for other matrices
-  does not select it (ADR 0279).
-* Cinema-white P3 (primaries 11) with HLG (transfer 18): the decoder keeps both tags, and the
-  analyzer refuses before it allocates detectors, because BT.2100 defines HLG rendering for a
-  BT.2020/D65 system (ADR 0278). The same primaries with SDR or PQ transfers are accepted.
+Every refusal below happens before photometry in the decoder, except cinema-white P3 with
+HLG, which the decoder passes and the analyzer refuses. Either way no rule set gets a verdict.
+Each bullet says which model a future change would have to justify before a verdict could be
+justified under the rule sets that use that model.
+
+* BT.2020 constant luminance (matrix 10) with a transfer outside codes 1, 6, 14 and 15: the
+  decoder refuses it as a constant-luminance transfer, naming the stated transfer or `not
+  stated`. This covers a missing transfer and codes 4, 5, 7, 13, 16 and 18, which other
+  matrices accept. The decoder fixtures with transfer tags 2, 4, 5, 7, 13, 16 and 18 on this
+  matrix are refused, and the ones with tags 1, 6, 14 and 15 are read. Transfers 8, 9, 10, 11,
+  12 and 17 are refused on their own anyway, and with this matrix the decoder reports the
+  constant-luminance refusal first. Only an explicit 1, 6, 14 or 15 selects the shared
+  reconstruction curve this matrix needs before its samples reach photometry (ADR 0279).
+  With one of those codes, supported stated primaries and both ranges stay independent,
+  missing primaries keep the BT.2020 fallback, and the SDR photometric models apply as they
+  do for other SDR-video transfers. Grouping a curve for photometry under another matrix
+  (codes 4, 5 and 7 as SDR video or gamma 2.2, 13 as sRGB, 16 as PQ, 18 as HLG) does not
+  select the reconstruction curve, so no rule set gets a verdict outside the four codes.
+* Cinema-white P3 (primaries 11) with HLG (transfer 18): the decoder keeps both tags, and
+  `Analyzer::new` refuses the combination before it allocates detectors, whatever rule sets
+  were selected, because BT.2100 defines HLG rendering for a BT.2020/D65 system (ADR 0278).
+  The same primaries with SDR or PQ transfers are accepted and get a verdict.
 * ST 428-1 as a pair (primaries 10 with transfer 17): each tag is refused separately above, for
   XYZ storage and for the missing 48 cd/m2 photometric model, and together they still get no
-  verdict. Neither tag makes the other readable in the frame model.
+  verdict. Neither tag makes the other readable in the frame model. A frame in an XYZ pixel
+  format is refused by the decoder as CIE XYZ components as well.
 * Chromaticity-derived matrices 12 and 13 with any stated primaries: their coefficients come
   from those primaries, which the conversion does not take, and matrix 13 also needs a
   constant-luminance reconstruction curve. Accepting matrix 10 with transfer codes 1, 6, 14 or
-  15 does not accept matrix 13.
-* ICtCp (matrix 14) with PQ (transfer 16) or HLG (transfer 18): accepted transfers do not rescue
-  it, because the core has no ICtCp variant of its own.
+  15 does not accept matrix 13, with those transfers or any other.
+* ICtCp (matrix 14) with PQ (transfer 16) or HLG (transfer 18), or with any other transfer:
+  accepted transfers do not rescue it, because the core has no ICtCp variant of its own and
+  H.273 gives separate equation sets for the PQ and HLG cases. The PQ and HLG photometric
+  models therefore never receive converted samples from this matrix.
 * Linear (transfer 8) and logarithmic (transfers 9 and 10) with otherwise accepted primaries,
-  matrix and range: still refused. No scene-to-display interpretation justifies a verdict for
-  them ([linear-transfer audit](linear-transfer.md)).
-* FCC without stated primaries: refused, because FCC establishes no primary set
-  (ADR 0260). Accepting it would need a separately justified primary-set interpretation.
-* YCgCo without stated primaries: refused, for the same reason (ADR 0275). The reversible
+  matrix and range, including on R'G'B' storage: still refused by the decoder. No
+  scene-to-display interpretation justifies a verdict for them
+  ([linear-transfer audit](linear-transfer.md)).
+* SMPTE 240M as a system (primaries 7, transfer 7, matrix 7), xvYCC (transfer 11 with matrix
+  1 or 5) and BT.1361 extended gamut (transfer 12): primaries 7 and transfer 7 are accepted
+  in other combinations, but matrix 7 and transfers 11 and 12 are refused, so these systems
+  as stated get no verdict. Accepting one property of a system does not accept the others.
+* FCC without stated primaries: refused by the decoder, because FCC establishes no primary
+  set (ADR 0260). Accepting it would need a separately justified primary-set interpretation.
+  With a supported stated primaries code, FCC is analysed with its transfer and range kept
+  independent, as ADR 0260 records.
+* YCgCo without stated primaries: refused by the decoder, for the same reason (ADR 0275).
+  With a supported stated primaries code, equal-depth YCgCo is analysed. The reversible
   variants (matrices 16 and 17) stay refused even with stated primaries, because their
   components have unequal depths.
+
+## Evidence in the tree
+
+The decoder unit test `the_tags_that_remain_refused_are_refused_by_name` in `colour.rs` pins
+each refused name in the tables above, the reserved names, and the constant-luminance
+transfers outside codes 1, 6, 14 and 15. The decoder fixtures pin the same constant-luminance
+boundary on files, and the cinema-white P3 fixture with HLG decodes with its tags kept and is
+refused in analysis. The core conversion tests cover the accepted matrices, with matrix 10 as
+its own variant, and the decoder tests cover its four transfer codes on files. No conversion
+changes in this audit. No fixture bytes and no pinned digest in `digests.txt` change.
 
 ## What a change would need
 

@@ -765,6 +765,8 @@ mod tests {
             tag: tag.to_owned(),
         };
         for (tag, name) in [
+            (color::Primaries::Reserved0, "reserved"),
+            (color::Primaries::Reserved, "reserved"),
             (color::Primaries::BT470M, "bt470m"),
             (color::Primaries::Film, "film"),
             (color::Primaries::SMPTE428, "smpte428"),
@@ -780,6 +782,8 @@ mod tests {
             );
         }
         for (tag, name) in [
+            (color::TransferCharacteristic::Reserved0, "reserved"),
+            (color::TransferCharacteristic::Reserved, "reserved"),
             (color::TransferCharacteristic::Linear, "linear"),
             (color::TransferCharacteristic::Log, "log100"),
             (color::TransferCharacteristic::LogSqrt, "log316"),
@@ -797,6 +801,8 @@ mod tests {
             );
         }
         for (tag, name) in [
+            (color::Space::RGB, "gbr"),
+            (color::Space::Reserved, "reserved"),
             (color::Space::SMPTE240M, "smpte240m"),
             (color::Space::SMPTE2085, "smpte2085"),
             (color::Space::ChromaDerivedNCL, "chroma-derived-nc"),
@@ -812,6 +818,29 @@ mod tests {
                     ..UNTAGGED
                 }),
                 unsupported(ColourProperty::Matrix, name),
+                "{name}"
+            );
+        }
+        // Matrix 10 accepts only transfer codes 1, 6, 14 and 15 (ADR 0279). The transfers
+        // below are accepted with other matrices, and with this matrix the decoder names
+        // them in a constant-luminance refusal instead.
+        for (tag, name) in [
+            (color::TransferCharacteristic::GAMMA22, "bt470m"),
+            (color::TransferCharacteristic::GAMMA28, "bt470bg"),
+            (color::TransferCharacteristic::SMPTE240M, "smpte240m"),
+            (color::TransferCharacteristic::IEC61966_2_1, "iec61966-2-1"),
+            (color::TransferCharacteristic::SMPTE2084, "smpte2084"),
+            (color::TransferCharacteristic::ARIB_STD_B67, "arib-std-b67"),
+        ] {
+            assert_eq!(
+                refused(Tags {
+                    transfer: Tag::Named(tag),
+                    space: Tag::Named(color::Space::BT2020CL),
+                    ..UNTAGGED
+                }),
+                DecodeError::UnsupportedConstantLuminanceTransfer {
+                    tag: name.to_owned(),
+                },
                 "{name}"
             );
         }
