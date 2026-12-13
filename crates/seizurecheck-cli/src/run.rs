@@ -1298,7 +1298,7 @@ fn reports_in_one_file(path: &Path) -> NoVerdict {
 /// which removes it. The report the run writes without being asked is not probed: it falls
 /// back to the directory for temporary files already
 /// (`docs/adr/0356-a-run-writes-the-html-report-without-being-asked.md`).
-/// `docs/adr/0395-a-report-path-is-checked-before-the-file-is-read.md` records why the probe
+/// `docs/adr/0400-a-report-path-is-checked-before-the-file-is-read.md` records why the probe
 /// makes a side file and not the report itself.
 fn refuse_unwritable_report_paths(check: &Check) -> Result<(), NoVerdict> {
     let json = match &check.json {

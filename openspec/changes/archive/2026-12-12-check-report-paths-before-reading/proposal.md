@@ -35,4 +35,4 @@ None.
 `crates/seizurecheck-cli/src/run.rs`, a `before_checking` refusal in
 `crates/seizurecheck-cli/src/no_verdict.rs`, tests in
 `crates/seizurecheck-cli/tests/reports.rs` and `crates/seizurecheck-cli/tests/cli.rs`,
-ADR 0395 and a note in ADR 0107.
+ADR 0400 and a note in ADR 0107.
