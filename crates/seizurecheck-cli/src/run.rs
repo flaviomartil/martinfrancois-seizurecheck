@@ -161,9 +161,9 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
     let (file_read, notes) = (read.decoded, read.notes);
     let end = file_read.end;
     if let (Some((range, _)), Some(end)) = (limited, end)
-        && let Some(beyond) = time_range::starts_after_the_file(range, end)
+        && range.from() >= end
     {
-        return Err(NoVerdict::file(path, beyond));
+        return Err(NoVerdict::file(path, time_range::starts_after_the_file(range, end).unwrap()));
     }
     analyzer.replay_recent(file_read.last_frame_ends, |position, frame| {
         pictures.capture(position, frame);
