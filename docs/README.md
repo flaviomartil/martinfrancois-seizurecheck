@@ -330,6 +330,8 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 The program:
 
 - [ADR 0013](adr/0013-command-line-program-with-a-library.md): a command-line program with a library inside
+- [ADR 0400](adr/0400-the-library-crates-are-not-published-before-1-0-0.md): the library crates
+  are not published before 1.0.0 and have no stability promise
 - [ADR 0027](adr/0027-command-defaults-exit-codes-and-report.md): default checks, exit codes and the report,
   narrowed by ADR 0356
 - [ADR 0028](adr/0028-html-report-follows-the-owners-ui-standards.md): the HTML report's contrast and themes
