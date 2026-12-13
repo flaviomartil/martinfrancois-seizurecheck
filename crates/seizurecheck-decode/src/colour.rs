@@ -821,10 +821,15 @@ mod tests {
                 "{name}"
             );
         }
-        // Matrix 10 accepts only transfer codes 1, 6, 14 and 15 (ADR 0279). The decoder
-        // checks this matrix before grouping any transfer, so transfers accepted with other
-        // matrices, transfers refused on their own, and reserved ones are all named in a
-        // constant-luminance refusal here instead.
+        assert_constant_luminance_transfers_refused();
+    }
+
+    /// Matrix 10 accepts only transfer codes 1, 6, 14 and 15 (ADR 0279). The decoder
+    /// checks this matrix before grouping any transfer, so transfers accepted with other
+    /// matrices, transfers refused on their own, and reserved ones are all named in a
+    /// constant-luminance refusal here instead.
+    fn assert_constant_luminance_transfers_refused() {
+        let refused = |tags| describe(Components::YCbCr, tags, 1080).unwrap_err();
         for (tag, name) in [
             (color::TransferCharacteristic::GAMMA22, "bt470m"),
             (color::TransferCharacteristic::GAMMA28, "bt470bg"),

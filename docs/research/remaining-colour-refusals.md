@@ -23,7 +23,7 @@ the property and the tag.
 | 4 | `bt470m` | The 1953 NTSC primaries with illuminant C. | The core describes BT.601 525-line (SMPTE 170M) instead, and no photometry constants exist for this set. Code 5, `bt470bg`, is a different set and is accepted as the BT.601 625-line primaries. |
 | 8 | `film` | Generic film primaries, colour filters using illuminant C. | The core has no luminance weights or chromaticity matrix for them. |
 | 10 | `smpte428` | XYZ, the primaries of a digital cinema distribution master. | XYZ is not R'G'B', and the frame model stores R'G'B' or Y'CbCr. |
-| 22 | `ebu3213` | The EBU Tech. 3213-E primaries. | The core has no luminance weights or chromaticity matrix for them. |
+| 22 | `ebu3213` | The code 22 primaries FFmpeg names `ebu3213`, with a D65 white; H.273 V4 identifies no corresponding industry specification for the row. | The core has no luminance weights or chromaticity matrix for them. |
 
 SMPTE 431 and 432 are accepted (ADR 0278, ADR 0249). A primaries tag alone does not choose a
 transfer, matrix or range; each stays independent.
@@ -37,7 +37,7 @@ transfer, matrix or range; each stays independent.
 | 10 | `log316` | A logarithmic camera curve, 100 times the square root of 10 to 1. | Same as code 9. |
 | 11 | `iec61966-2-4` | The xvYCC transfer of extended-gamut Y'CbCr. | It describes a wider code domain than the SDR television display model assumes. |
 | 12 | `bt1361e` | The BT.1361 extended colour gamut curve. | It has a different toe and head room from the BT.709 curve the SDR model reads. |
-| 17 | `smpte428` | A 2.6 power scaled so ordinary reference white is 48 cd/m2, with headroom above that white, for digital cinema. | It would need its own photometric model at that white, like cinema-white P3 has for SDR and PQ (ADR 0278). |
+| 17 | `smpte428` | A 2.6 power defined for all values, scaled so a value of 1 ordinarily corresponds to a 48 cd/m2 white, for digital cinema. | It would need its own photometric model at that white, like cinema-white P3 has for SDR and PQ (ADR 0278). |
 
 Transfer codes 1, 4, 5, 6, 7, 13, 14, 15, 16 and 18 (BT.709; gamma 2.2; gamma 2.8;
 SMPTE 170M; SMPTE 240M; sRGB; BT.2020 at 10 and 12 bits; PQ; and HLG) are accepted as
@@ -51,11 +51,11 @@ record.
 | Code | Name | What the standard gives | Why there is no verdict |
 | --- | --- | --- | --- |
 | 7 | `smpte240m` | The SMPTE 240M Y'CbCr matrix. | Its coefficients are not the BT.601 ones the core describes for matrix codes 5 and 6, and the core has no matrix variant for it. Accepting transfer and primaries code 7 does not accept this matrix. |
-| 11 | `smpte2085` | Y'D'zD'x, the SMPTE ST 2085 colour-difference form for HDR XYZ signals. | It needs an XYZ reconstruction and primaries interpretation of its own. The frame model stores R'G'B' or Y'CbCr, and the decoder refuses XYZ pixel formats by name. |
+| 11 | `smpte2085` | Y'D'zD'x, the SMPTE ST 2085 colour-difference form for HDR XYZ signals (section 8.3, equations 76 to 78). | It needs an XYZ reconstruction and primaries interpretation of its own. The frame model stores R'G'B' or Y'CbCr, and the decoder refuses XYZ pixel formats by name. |
 | 12 | `chroma-derived-nc` | Non-constant-luminance Y'CbCr whose coefficients come from the stated primaries (H.273 section 8.3, equations 39 to 44). | The conversion takes no primaries argument, so it cannot derive them; the frame model stores only the matrix. |
 | 13 | `chroma-derived-c` | Constant-luminance Y'CbCr whose coefficients come from the stated primaries (equations 39 to 44, with the constant-luminance equations 66 to 75). | Same as code 12, plus a constant-luminance reconstruction curve of its own. |
-| 14 | `ictcp` | ICtCp, the cone-opponent representation of ITU-R BT.2100. H.273 section 8.3 gives separate equation sets for PQ (transfer 16) and HLG (transfer 18). | The core implements neither equation set, and no variant for it exists in the frame model. |
-| 15 | `ipt-c2` | IPT-C2, a PQ-based opponent form. | No conversion and no primaries interpretation exist in the core. |
+| 14 | `ictcp` | ICtCp, the cone-opponent representation of ITU-R BT.2100. H.273 section 8.3 gives separate equation sets for PQ (transfer 16, equations 79 to 81) and HLG (transfer 18, equations 82 to 84). | The core implements neither equation set, and no variant for it exists in the frame model. |
+| 15 | `ipt-c2` | IPT-C2, a PQ-based opponent form (section 8.3, equations 85 to 87). | No conversion and no primaries interpretation exist in the core. |
 | 16, 17 | `ycgco-re`, `ycgco-ro` | Reversible YCgCo-R at equal luma and chroma depths in the coded signal: two bits above the source RGB depth for code 16 (even), one bit above it for code 17 (odd) (section 8.3, equations 58 to 65). | The core has no matrix variant or conversion for that lifting inverse, whose RGB output sits one or two bits below the coded depth. Only equal-depth matrix 8, with its own inverse at equations 54 to 57, is read (ADR 0275). |
 
 Matrix codes 0 (identity for R'G'B' storage only; on Y'CbCr components the decoder refuses it by
@@ -65,14 +65,14 @@ Combinations) are accepted.
 
 ## Reserved, unspecified and unlisted codes
 
-Unspecified (code 2 in each property) is not a refusal. The decoder fills it in by the rule of
-ADR 0075, except where a stated matrix needs more: matrix 10 needs an explicit transfer code,
-and FCC and YCgCo need stated primaries. Reserved codes 0 and 3 for primaries and transfers,
-and code 3 for matrices, are refused by the name `reserved`. So are the other reserved ranges
-of Tables 2 to 4 (primaries 13 to 21 and 23 to 255, transfers 19 to 255, matrices 18 to 255)
-and any number with no enumerator in the decoder lists: the decoder refuses those as that
-number. Range has no named refusal: narrow (1) and full (2) are taken as stated, 0 is
-unspecified, and any other number is refused as that number.
+Unspecified (code 2 in each of Tables 2 to 4) is not a refusal. The decoder fills it in by the
+rule of ADR 0075, except where a stated matrix needs more: matrix 10 needs an explicit transfer
+code, and FCC and YCgCo need stated primaries. Reserved codes 0 and 3 for primaries and
+transfers, and code 3 for matrices, are refused by the name `reserved`. The other reserved
+ranges of Tables 2 to 4 (primaries 13 to 21 and 23 to 255, transfers 19 to 255, matrices 18 to
+255) have no enumerator in the decoder lists, so the decoder refuses them as that number, like
+any other number with no enumerator. Range has no named refusal: narrow (1) and full (2) are
+taken as stated, 0 is unspecified, and any other number is refused as that number.
 
 ## Combinations
 
