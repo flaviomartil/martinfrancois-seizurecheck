@@ -56,7 +56,7 @@ record.
 | 13 | `chroma-derived-c` | Constant-luminance Y'CbCr whose coefficients come from the stated primaries (equations 39 to 44, with the constant-luminance equations 66 to 75). | Same as code 12, plus a constant-luminance reconstruction curve of its own. |
 | 14 | `ictcp` | ICtCp, the cone-opponent representation of ITU-R BT.2100. H.273 section 8.3 gives separate equation sets for PQ (transfer 16) and HLG (transfer 18). | The core implements neither equation set, and no variant for it exists in the frame model. |
 | 15 | `ipt-c2` | IPT-C2, a PQ-based opponent form. | No conversion and no primaries interpretation exist in the core. |
-| 16, 17 | `ycgco-re`, `ycgco-ro` | Reversible YCgCo-R, with a wider chroma depth than luma: an even addition of bits for code 16, an odd addition for code 17. | Their components have unequal depths, which the frame model refuses; only equal-depth YCgCo is read (ADR 0275). |
+| 16, 17 | `ycgco-re`, `ycgco-ro` | Reversible YCgCo-R at equal luma and chroma depths in the coded signal: two bits above the source RGB depth for code 16 (even), one bit above it for code 17 (odd) (section 8.3, equations 58 to 65). | The core has no matrix variant or conversion for that lifting inverse, whose RGB output sits one or two bits below the coded depth. Only equal-depth matrix 8, with its own inverse at equations 54 to 57, is read (ADR 0275). |
 
 Matrix codes 0 (identity for R'G'B' storage only; on Y'CbCr components the decoder refuses it by
 the name `gbr`), 1 (BT.709), 4 (FCC), 5 and 6 (the two BT.601 tags), 8 (YCgCo), 9 (BT.2020
@@ -92,8 +92,10 @@ justified under the rule sets that use that model.
   stated`. This covers a missing transfer and codes 4, 5, 7, 13, 16 and 18, which other
   matrices accept. The decoder fixtures with transfer tags 2, 4, 5, 7, 13, 16 and 18 on this
   matrix are refused, and the ones with tags 1, 6, 14 and 15 are read. Transfers 8, 9, 10, 11,
-  12 and 17 are refused on their own anyway, and with this matrix the decoder reports the
-  constant-luminance refusal first. Only an explicit 1, 6, 14 or 15 selects the shared
+  12 and 17 are refused on their own anyway, reserved transfers 0 and 3 are refused by the name
+  `reserved`, and an unlisted number is refused as that number; with this matrix the decoder
+  reports the constant-luminance refusal first in every such case, naming `reserved` or
+  `number N`. Only an explicit 1, 6, 14 or 15 selects the shared
   reconstruction curve this matrix needs before its samples reach photometry (ADR 0279).
   With one of those codes, supported stated primaries and both ranges stay independent,
   missing primaries keep the BT.2020 fallback, and the SDR photometric models apply as they
@@ -129,9 +131,12 @@ justified under the rule sets that use that model.
   With a supported stated primaries code, FCC is analysed with its transfer and range kept
   independent, as ADR 0260 records.
 * YCgCo without stated primaries: refused by the decoder, for the same reason (ADR 0275).
-  With a supported stated primaries code, equal-depth YCgCo is analysed. The reversible
-  variants (matrices 16 and 17) stay refused even with stated primaries, because their
-  components have unequal depths.
+  With a supported stated primaries code, equal-depth YCgCo (matrix 8) is analysed. The
+  reversible variants (matrices 16 and 17) stay refused even with stated primaries: section 8.3
+  assigns them equations 58 to 65, the lifting form, coded at equal luma and chroma depths two
+  (code 16) or one (code 17) bits above the source RGB depth, and the core has no variant or
+  conversion for that inverse. Matrix 8 at unequal component depths uses the same equations in
+  H.273 and likewise stays outside the equal-depth acceptance above.
 
 ## Evidence in the tree
 

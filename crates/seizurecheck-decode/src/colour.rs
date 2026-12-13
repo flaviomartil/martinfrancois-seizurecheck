@@ -821,9 +821,10 @@ mod tests {
                 "{name}"
             );
         }
-        // Matrix 10 accepts only transfer codes 1, 6, 14 and 15 (ADR 0279). The transfers
-        // below are accepted with other matrices, and with this matrix the decoder names
-        // them in a constant-luminance refusal instead.
+        // Matrix 10 accepts only transfer codes 1, 6, 14 and 15 (ADR 0279). The decoder
+        // checks this matrix before grouping any transfer, so transfers accepted with other
+        // matrices, transfers refused on their own, and reserved ones are all named in a
+        // constant-luminance refusal here instead.
         for (tag, name) in [
             (color::TransferCharacteristic::GAMMA22, "bt470m"),
             (color::TransferCharacteristic::GAMMA28, "bt470bg"),
@@ -831,6 +832,14 @@ mod tests {
             (color::TransferCharacteristic::IEC61966_2_1, "iec61966-2-1"),
             (color::TransferCharacteristic::SMPTE2084, "smpte2084"),
             (color::TransferCharacteristic::ARIB_STD_B67, "arib-std-b67"),
+            (color::TransferCharacteristic::Linear, "linear"),
+            (color::TransferCharacteristic::Log, "log100"),
+            (color::TransferCharacteristic::LogSqrt, "log316"),
+            (color::TransferCharacteristic::IEC61966_2_4, "iec61966-2-4"),
+            (color::TransferCharacteristic::BT1361_ECG, "bt1361e"),
+            (color::TransferCharacteristic::SMPTE428, "smpte428"),
+            (color::TransferCharacteristic::Reserved0, "reserved"),
+            (color::TransferCharacteristic::Reserved, "reserved"),
         ] {
             assert_eq!(
                 refused(Tags {
@@ -844,6 +853,17 @@ mod tests {
                 "{name}"
             );
         }
+        assert_eq!(
+            refused(Tags {
+                transfer: Tag::Number(19),
+                space: Tag::Named(color::Space::BT2020CL),
+                ..UNTAGGED
+            }),
+            DecodeError::UnsupportedConstantLuminanceTransfer {
+                tag: "number 19".to_owned(),
+            },
+            "number 19"
+        );
     }
 
     #[test]
