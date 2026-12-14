@@ -1322,6 +1322,7 @@ mod tests {
             );
         }
     }
+
     #[test]
     fn phase_checkpoint_outlives_the_256_picture_window() {
         let mut format = *pictures(true)[0].format();
