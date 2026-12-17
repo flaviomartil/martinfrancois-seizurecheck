@@ -631,7 +631,7 @@ Platform, language and decoding:
 - [ADR 0313](adr/0313-an-animated-png-longer-than-ffmpeg-s-probe-before-its-first-frame-is-read-as-an-animation.md):
   an animated PNG whose chunks before its first frame do not fit FFmpeg's first probe is opened
   with FFmpeg's APNG reader, found by the test of that reader's probe over the whole file
-- [ADR 0400](adr/0400-a-png-file-that-holds-a-second-png-after-the-first-is-refused.md):
+- [ADR 0408](adr/0408-a-png-file-that-holds-a-second-png-after-the-first-is-refused.md):
   a PNG file that holds a second PNG after the first one's `IEND` chunk is refused with the
   byte where the second PNG starts
 - [ADR 0230](adr/0230-an-asf-file-whose-packets-hold-more-frames-than-ffmpeg-reads-gets-no-verdict.md):

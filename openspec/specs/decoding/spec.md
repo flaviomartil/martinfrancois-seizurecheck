@@ -3558,7 +3558,7 @@ what and, for a box, give its byte. Why:
 
 ### Requirement: A PNG file that holds a second PNG after the first
 
-The decoder SHALL refuse a still PNG file read through FFmpeg's `png_pipe` reader when a second PNG starts after the first picture, naming the byte where it starts. This is an interpretation, settled in ADR 0400. Animated PNG files read through the `apng` reader SHALL NOT be refused for bytes after the first `IEND` chunk.
+The decoder SHALL refuse a still PNG file read through FFmpeg's `png_pipe` reader when a second PNG starts after the first picture, naming the byte where it starts. This is an interpretation, settled in ADR 0408. Animated PNG files read through the `apng` reader SHALL NOT be refused for bytes after the first `IEND` chunk.
 
 #### Scenario: A second PNG after the first
 

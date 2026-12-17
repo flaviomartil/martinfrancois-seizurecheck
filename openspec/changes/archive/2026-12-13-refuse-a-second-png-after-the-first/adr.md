@@ -6,7 +6,7 @@ Yes. Refusing a second PNG in a `png_pipe` file, and leaving APNG files unchange
 
 ## Decision records of this change
 
-- Added docs/adr/0400-a-png-file-that-holds-a-second-png-after-the-first-is-refused.md: a PNG file that holds a second PNG after the first is refused, with the byte where the second PNG starts
+- Added docs/adr/0408-a-png-file-that-holds-a-second-png-after-the-first-is-refused.md: a PNG file that holds a second PNG after the first is refused, with the byte where the second PNG starts
 
 ## Records in force that this change relies on
 
