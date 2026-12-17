@@ -15,7 +15,7 @@ path against the first report in place.
 Narrowed by [ADR 0356](0356-a-run-writes-the-html-report-without-being-asked.md): an HTML report the user did not ask for that no directory takes
 gives no exit code 2; the run keeps its verdict and the summary says why.
 
-Narrowed by [ADR 0400](0400-a-report-path-is-checked-before-the-file-is-read.md), which also
+Narrowed by [ADR 0409](0409-a-report-path-is-checked-before-the-file-is-read.md), which also
 refuses, before reading anything, a report path whose directory takes no side file.
 
 ## Context and Problem Statement

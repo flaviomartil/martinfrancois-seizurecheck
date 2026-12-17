@@ -354,10 +354,10 @@ The program:
   ADR 0369 and ADR 0370
 - [ADR 0107](adr/0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md):
   a run that does not finish its check exits with 2 and writes no report, narrowed by ADR 0336,
-  ADR 0356 and ADR 0400
+  ADR 0356 and ADR 0409
 - [ADR 0336](adr/0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md):
   the report is written to a new temporary file beside its destination
-- [ADR 0400](adr/0400-a-report-path-is-checked-before-the-file-is-read.md): a report path whose
+- [ADR 0409](adr/0409-a-report-path-is-checked-before-the-file-is-read.md): a report path whose
   directory takes no file is refused before the file to check is read
 - [ADR 0356](adr/0356-a-run-writes-the-html-report-without-being-asked.md): a run writes the
   HTML report without being asked, in the working directory or else the temporary directory, and
