@@ -1,6 +1,6 @@
 # The colour tags issue 15 still refuses
 
-Audit at the state of `main` this note was written in, for
+Audit of the colour handling at `7679ca5ee507de8c21e194d676ef1f1d734fea0d`, 2026-12-13, for
 [issue 15](https://github.com/martinfrancois/seizurecheck/issues/15). The accepted tags and
 their reasons are in [ADR 0075](../adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md)
 and the records that narrow it: [ADR 0249](../adr/0249-map-smpte432-to-p3-d65.md),
@@ -52,7 +52,7 @@ record.
 | --- | --- | --- | --- |
 | 7 | `smpte240m` | The SMPTE 240M Y'CbCr matrix. | Its coefficients are not the BT.601 ones the core describes for matrix codes 5 and 6, and the core has no matrix variant for it. Accepting transfer and primaries code 7 does not accept this matrix. |
 | 11 | `smpte2085` | Y'D'zD'x, the SMPTE ST 2085 colour-difference form for HDR XYZ signals (section 8.3, equations 76 to 78). | It needs an XYZ reconstruction and primaries interpretation of its own. The frame model stores R'G'B' or Y'CbCr, and the decoder refuses XYZ pixel formats by name. |
-| 12 | `chroma-derived-nc` | Non-constant-luminance Y'CbCr whose coefficients come from the stated primaries (H.273 section 8.3, equations 39 to 44). | The conversion takes no primaries argument, so it cannot derive them; the frame model stores only the matrix. |
+| 12 | `chroma-derived-nc` | Non-constant-luminance Y'CbCr whose coefficients come from the stated primaries (H.273 section 8.3, equations 39 to 44). | The conversion takes no primaries argument, so it cannot derive them. |
 | 13 | `chroma-derived-c` | Constant-luminance Y'CbCr whose coefficients come from the stated primaries (equations 39 to 44, with the constant-luminance equations 66 to 75). | Same as code 12, plus a constant-luminance reconstruction curve of its own. |
 | 14 | `ictcp` | ICtCp, the cone-opponent representation of ITU-R BT.2100. H.273 section 8.3 gives separate equation sets for PQ (transfer 16, equations 79 to 81) and HLG (transfer 18, equations 82 to 84). | The core implements neither equation set, and no variant for it exists in the frame model. |
 | 15 | `ipt-c2` | IPT-C2, a PQ-based opponent form (section 8.3, equations 85 to 87). | No conversion and no primaries interpretation exist in the core. |
@@ -145,8 +145,7 @@ each refused name in the tables above, the reserved names, and the constant-lumi
 transfers outside codes 1, 6, 14 and 15. The decoder fixtures pin the same constant-luminance
 boundary on files, and the cinema-white P3 fixture with HLG decodes with its tags kept and is
 refused in analysis. The core conversion tests cover the accepted matrices, with matrix 10 as
-its own variant, and the decoder tests cover its four transfer codes on files. No conversion
-changes in this audit. No fixture bytes and no pinned digest in `digests.txt` change.
+its own variant, and the decoder tests cover its four transfer codes on files.
 
 ## What a change would need
 
