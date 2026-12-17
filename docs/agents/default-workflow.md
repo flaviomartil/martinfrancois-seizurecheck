@@ -25,7 +25,8 @@ Done when you can say which specs, records and glossary terms the task touches.
 Either way, one pull request holds one cohesive change. Work that does not belong to it goes into
 its own issue and pull request.
 
-When the task has an issue, take it now, before the first change: `ci/issue.sh start <number>`.
+When the task has an issue, check that it is ready before the first change. If you already
+hold it, skip the claim. Otherwise, run `ci/issue.sh start <number>` and wait for assignment.
 [Issues](issue-triage.md) says what that does and how the issue's status follows the work from
 here to the merge.
 
@@ -311,6 +312,7 @@ has the decision, and
 - [Specification and decision records](specification-and-decision-records.md)
 - [Testing](testing.md)
 - [Rust style and determinism](rust-style.md)
+- [Performance engineering](performance-engineering.md)
 - [Dependencies](dependencies.md)
 - [Documentation and writing](documentation-and-writing.md)
 - [The README](readme.md)

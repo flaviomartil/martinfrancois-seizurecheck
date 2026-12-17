@@ -36,14 +36,51 @@ impl<T: Copy + Default> History<T> {
         }
     }
 
+    /// The number of pixels per frame plane.
+    pub(crate) const fn pixels(&self) -> usize {
+        self.pixels
+    }
+
+    /// Drops all kept frames and spare buffers, freeing backing memory while preserving `pixels`.
+    pub(crate) fn clear(&mut self) {
+        self.frames = VecDeque::new();
+        self.spares = Vec::new();
+    }
+
+    /// Trims spare buffers down to at most `max_spares` entries and releases excess capacity.
+    pub(crate) fn trim_spares(&mut self, max_spares: usize) {
+        if self.spares.len() > max_spares {
+            self.spares.truncate(max_spares);
+            self.spares.shrink_to_fit();
+        }
+    }
+
     /// Recycles the plane when no other stage holds a reference.
     pub(crate) fn recycle(&mut self, plane: Arc<Vec<T>>) {
-        if self.spares.len() < 4
+        if self.spares.len() < 48
             && let Ok(buffer) = Arc::try_unwrap(plane)
             && buffer.len() == self.pixels
         {
             self.spares.push(buffer);
         }
+    }
+
+    /// Takes a reusable buffer of `self.pixels` elements (allocating only when no spare exists).
+    pub(crate) fn take_buffer(&mut self) -> Vec<T> {
+        self.spares
+            .pop()
+            .unwrap_or_else(|| vec![T::default(); self.pixels])
+    }
+
+    /// Drops frames older than `keep_from` and appends a pre-populated frame plane.
+    pub(crate) fn push_plane(
+        &mut self,
+        number: FrameNumber,
+        keep_from: FrameNumber,
+        plane: Arc<Vec<T>>,
+    ) {
+        self.evict_before(keep_from);
+        self.frames.push_back((number, plane));
     }
 
     /// Drops frames older than `keep_from`, retaining uniquely owned buffers
@@ -121,6 +158,24 @@ impl<T: Copy + Default> History<T> {
             return (&[], &mut []);
         };
         (rest, Arc::make_mut(now).as_mut_slice())
+    }
+
+    /// Returns the slice for frame `number` if currently retained in history.
+    pub(crate) fn frame_slice(&self, number: FrameNumber) -> Option<&[T]> {
+        self.frames
+            .iter()
+            .rev()
+            .find(|(frame, _)| *frame == number)
+            .map(|(_, plane)| plane.as_slice())
+    }
+
+    /// Returns a zero-copy shared handle to frame `number` if currently retained in history.
+    pub(crate) fn frame_arc(&self, number: FrameNumber) -> Option<Arc<Vec<T>>> {
+        self.frames
+            .iter()
+            .rev()
+            .find(|(frame, _)| *frame == number)
+            .map(|(_, plane)| Arc::clone(plane))
     }
 
     /// The frames before the newest one from frame `from` on, newest first.
