@@ -331,6 +331,11 @@ fn field_picture_coded_mpeg2_takes_the_first_field_parity_as_the_order() {
             IntervalOrigin::Mpeg2Sequence,
         ),
         (
+            "mpeg2-field-pictures-top-first.mxf",
+            false,
+            IntervalOrigin::MxfEditRate,
+        ),
+        (
             "mpeg2-field-pictures-top-first.mov",
             false,
             IntervalOrigin::Mp4SampleTable,

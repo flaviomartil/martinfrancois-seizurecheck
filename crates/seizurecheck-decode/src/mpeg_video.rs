@@ -1468,14 +1468,20 @@ impl Syntax {
             forward_reference,
         };
         let frame = match first_field {
-            None => slices(&mut units, after, shape, Follows::TheEnd),
+            None => slices(&mut units, after, shape, Follows::TheEnd).map(|()| true),
             Some(first) => self.field_pictures(&mut units, after, shape, first),
         };
-        if let Err(outside) = frame {
-            if outside.ends_inside_a_frame() {
-                self.ended_inside_its_frame = Some(headers);
+        let second_centered = match frame {
+            Ok(centered) => centered,
+            Err(outside) => {
+                if outside.ends_inside_a_frame() {
+                    self.ended_inside_its_frame = Some(headers);
+                }
+                return Err(outside);
             }
-            return Err(outside);
+        };
+        if !second_centered {
+            presentation = None;
         }
         let end_code = self.take_end_code(&mut units)?;
         let picture_end = data.len() - if end_code { SEQUENCE_END_CODE.len() } else { 0 };
@@ -1513,7 +1519,7 @@ impl Syntax {
         after: Element,
         shape: Shape,
         first: FirstField,
-    ) -> Result<(), Outside> {
+    ) -> Result<bool, Outside> {
         let field = shape.of_a_field();
         slices(units, after, field, Follows::TheSecondField)?;
         let unit = units.take()?.ok_or(Outside::OneFieldOfAFrame)?;
@@ -1531,7 +1537,7 @@ impl Syntax {
             return Err(Outside::Fields(FieldMismatch::CodingTypes));
         }
         let mut after = Element::PictureHeader;
-        let (coding, _) = picture_coding(units, &mut after, coding_type, shape)?;
+        let (coding, centered) = picture_coding(units, &mut after, coding_type, shape)?;
         match coding.field {
             None => return Err(Outside::Fields(FieldMismatch::FramePicture)),
             Some(parity) if parity == first.parity => {
@@ -1557,7 +1563,7 @@ impl Syntax {
         {
             return Err(Outside::PFieldAfterANewSequence);
         }
-        Ok(())
+        Ok(centered)
     }
 
     /// What the packet read last holds before its slices, when it was refused because it ends
@@ -4710,6 +4716,51 @@ mod tests {
             .presentation()
             .expect("a frame of two field pictures");
         assert_eq!(presentation.field_order, FieldOrder::TopFieldFirst);
+    }
+
+    #[test]
+    fn a_pan_scan_offset_on_the_second_field_clears_the_presentation() {
+        let mut syntax = Syntax::default();
+        syntax
+            .packet(&first_of_fields(&interlaced_frame(0, I)))
+            .unwrap();
+        assert!(syntax.presentation().is_some());
+
+        let zero_display_extension = Writer::after(code::EXTENSION)
+            .put(7, 4)
+            .put(0, 16)
+            .flag(true)
+            .put(0, 16)
+            .flag(true)
+            .bytes();
+        let second_centered = [
+            picture_header(1, P, 7),
+            field_coding(P, BOTTOM).bytes(),
+            zero_display_extension,
+            slice(1, 0),
+            slice(2, 0),
+        ]
+        .concat();
+        syntax
+            .packet(&[field(1, P, TOP), second_centered].concat())
+            .unwrap();
+        assert_eq!(
+            syntax.presentation().map(|proof| proof.field_order),
+            Some(FieldOrder::TopFieldFirst)
+        );
+
+        let second_with_offset = [
+            picture_header(2, P, 7),
+            field_coding(P, BOTTOM).bytes(),
+            picture_display_extension(1),
+            slice(1, 0),
+            slice(2, 0),
+        ]
+        .concat();
+        syntax
+            .packet(&[field(2, P, TOP), second_with_offset].concat())
+            .unwrap();
+        assert_eq!(syntax.presentation(), None);
     }
 
     #[test]

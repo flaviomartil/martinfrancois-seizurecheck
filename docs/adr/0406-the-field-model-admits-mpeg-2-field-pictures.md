@@ -1,6 +1,6 @@
 ---
 status: accepted
-date: 2026-12-12
+date: 2026-12-17
 decision-makers: ["implementing coding agent, on the proposal of [issue 357](https://github.com/martinfrancois/seizurecheck/issues/357)"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
@@ -42,9 +42,12 @@ pictures of a frame are required to have opposite parity, so the first one fixes
 
 The proof of presentation is now built for a frame whose picture is a first field picture:
 the raster and frame rate still come from the sequence header, the 4:2:0 chroma row
-assignment is still taken from the sequence and the coding of the first field picture, and
-the field order is the order of the first field picture's parity. A file that still cannot
-show its field timing, raster or chroma row assignment is refused as before.
+assignment is still taken from the sequence and the coding of the first field picture, the
+field order is the order of the first field picture's parity, and both the first and second
+field pictures must be centered (a non-zero pan-scan offset in a picture display extension on
+either field clears the presentation proof). A file whose container does not state picture
+timing (such as a raw elementary `.m2v` stream) or that cannot show its raster, chroma row
+assignment or centered display window is refused by the field model as before.
 
 ### Consequences
 
@@ -57,14 +60,26 @@ show its field timing, raster or chroma row assignment is refused as before.
 
 ### Confirmation
 
-`crates/seizurecheck-decode/tests/decode/presentation.rs` has
-`field_picture_coded_mpeg2_takes_the_first_field_parity_as_the_order`, which opens
-`mpeg2-field-pictures-bottom-first.ts` and `mpeg2-field-pictures-top-first.mov`, checks the
-order of every picture against the order of the first coded field picture, and checks the
-twenty field samples of the ten source pictures. The unit test
-`a_frame_of_two_field_pictures_has_a_proof_of_its_presentation` in
-`crates/seizurecheck-decode/src/mpeg_video.rs` checks that a packet holding two field
-pictures yields a presentation proof.
+- `crates/seizurecheck-decode/src/mpeg_video.rs`:
+  `a_frame_of_two_field_pictures_has_a_proof_of_its_presentation` checks that a packet holding
+  two field pictures yields a presentation proof with the first field's parity, and
+  `a_pan_scan_offset_on_the_second_field_clears_the_presentation` checks that a non-zero
+  picture display extension offset on the second field clears the presentation proof while a
+  zero offset preserves it.
+- `crates/seizurecheck-decode/tests/decode/presentation.rs`:
+  `field_picture_coded_mpeg2_takes_the_first_field_parity_as_the_order` checks
+  `mpeg2-field-pictures-bottom-first.ts`, `mpeg2-field-pictures-top-first.mxf` and
+  `mpeg2-field-pictures-top-first.mov` for per-picture field order, timing provenance and 20
+  field samples from 10 source pictures.
+- `crates/seizurecheck-cli/tests/cli.rs`:
+  `paired_frame_and_field_picture_mpeg2_streams_report_matching_field_flashes` runs the
+  default command without a presentation override on paired top-first and bottom-first
+  frame-picture and field-picture one-field flash fixtures (`mpeg2-field-patch-tff.ts` paired
+  with `mpeg2-field-pictures-field-patch-tff.ts`, and `mpeg2-field-patch-bff.ts` paired with
+  `mpeg2-field-pictures-field-patch-bff.ts`) and asserts matching field order, field sampling
+  and field flash failures; `an_elementary_field_picture_stream_without_container_timing_is_measured_as_frames_only`
+  checks that a raw `.m2v` stream without container timing stays on stored frames with
+  `fields_not_measured`.
 
 ## Pros and Cons of the Options
 
