@@ -679,7 +679,7 @@ fn viewing(condition: &ViewingCondition) -> Viewing {
 }
 
 /// The note that the verdicts cover a time range only, which the report prints near its top and
-/// the summary right after its first line. The analysis read the range as a video that begins where the reading began.
+/// the summary right after its first line. The analysis read the range as a video that begins where the margin before it begins.
 /// A flash failure in the range is the whole file's, but a warning or a pattern result at an edge
 /// of the range can differ, see
 /// `docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`.
@@ -696,7 +696,8 @@ pub(crate) fn time_range_sentences(range: TimeRange) -> [String; 4] {
             format::time(range.to)
         ),
         format!(
-            "seizurecheck read from {} before the range.",
+            "seizurecheck read from {}, so that the flashes and patterns just before the range \
+             count.",
             format::time(range.from.saturating_sub(range.margin_before))
         ),
         "Each verdict covers this time range only and says nothing about the rest of the file."

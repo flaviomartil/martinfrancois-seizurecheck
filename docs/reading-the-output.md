@@ -456,23 +456,25 @@ after its first line, the HTML report near its top, and the JSON report in its `
 for a check of the whole file.
 
 Under WCAG 2.3.1 and the four broadcast rule sets (ISO 9241-391, ITU-R BT.1702-3, Ofcom and
-NHK/JBA), which are the default, seizurecheck analyses every frame from the start of the file up to
-the end of the range. A transition in these rule sets can start at a turning point of any age, so
-a flash in the range is counted as it is in a check of the whole file only when the frames from the
-start are analysed. A check of a range late in a long file therefore takes about as long as
-decoding and analysing the file up to the end of that range.
+NHK/JBA), seizurecheck analyses every frame from the start of the file up to the end of the range,
+and so does every check that includes one of them, the default among them. A transition in these
+rule sets can start at a turning point of any age, so a flash in the range is counted as it is in a
+check of the whole file only when the frames from the start are analysed. A check of a range late in
+a long file therefore takes about as long as decoding and analysing the file up to the end of that
+range.
 
-Only the Trace Center 2024 proposal on its own reads a little more than the range: a margin before
-it, so that the flashes and patterns before the range count, and 20 ms after it. The margin before
-is the longest that the Trace Center proposal looks back. It looks back over the second in which it
+Only the Trace Center 2024 proposal on its own can start later than the file's start: it reads a
+margin before the range, so that the flashes just before it count. Any check that includes the Trace
+Center proposal, as the default does, also reads up to 20 ms after the range. The margin before is
+the longest that the Trace Center proposal looks back. It looks back over the second in which it
 counts transitions, the second for which a pixel keeps the direction of its last transition, the
-time a transition at its start looks back over, and the 20 ms within which changes must be in step.
-The JSON report gives both margins in its `time_range`, and the summary and the HTML report say
-where the reading began. When the reading began at the file's start, `margin_before` reaches back
-to the first frame. Nothing found before the range is reported. A failure or a warning that goes on
-across an edge of the range is reported for the part inside it. seizurecheck decides whether a
-pattern draws a warning over every frame it read. A pattern that began before the range can
-therefore draw a warning for its part inside the range.
+time a transition at its start looks back over, the 15 ms within which fast flashes merge, and the
+20 ms within which changes must be in step. The JSON report gives both margins in its `time_range`,
+and the summary and the HTML report say where the reading began. When the reading began at the
+file's start, `margin_before` reaches back to the first frame. Nothing found before the range is
+reported. A failure or a warning that goes on across an edge of the range is reported for the part
+inside it. seizurecheck decides whether a pattern draws a warning over every frame it read. A
+pattern that began before the range can therefore draw a warning for its part inside the range.
 
 The verdict for a range is the verdict a video would get that holds only the frames seizurecheck
 read, from where the reading began to the end of the margin after. For the Trace Center proposal on
@@ -489,14 +491,14 @@ the range is not in the range's report. A
 pattern that appears less than 0.5 s before the end of the frames seizurecheck read can get a
 short-pattern warning in the range, where the whole file shows it for longer and fails it after
 the range. An uncounted pattern that appears there gets no warning in the range, where the whole
-file warns once it has lasted 0.5 s. When you check the Trace Center proposal with other rule sets,
-seizurecheck reads from the start of the file and a pattern warning at the start of the range can
-change with that.
+file warns once it has lasted 0.5 s.
 
 On the real footage, each of 26 ranges reports the failures and warnings the whole file has on
 its frames, see `docs/reference-set/real-footage.md`. To know the file's verdict, check the whole
 file.
 
+Under the Trace Center proposal on its own, the frames before the margin are decoded and skipped, so
+a check of a range near the end of a long file still takes the time to decode the file up to there.
 Decoding stops after the margin and the few frames the decoder reads ahead, so seizurecheck does not
 see damage later in the file, and the JSON report gives no duration for the file. A range that ends
 where it starts or before, or that starts or ends after the end of the file, gets no verdict and

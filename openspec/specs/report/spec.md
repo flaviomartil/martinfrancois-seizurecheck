@@ -604,16 +604,16 @@ null when decoding stopped after the range, before the end of the file.
 ### Requirement: The HTML report of a time range
 
 The HTML report of a time range SHALL say near its top that only part of the file was checked,
-from when to when, from where seizurecheck read, `margin_before` before `from` the range, that
-each verdict covers this time range only, and that a check of the whole file can give another
-result there. It SHALL list the range and its margins among its facts. The HTML report of the
-whole file SHALL say nothing about a time range.
+from when to when, from where seizurecheck read, `margin_before` before `from`, so that the
+flashes and patterns just before the range count, that each verdict covers this time range only,
+and that a check of the whole file can give another result there. It SHALL list the range and its
+margins among its facts. The HTML report of the whole file SHALL say nothing about a time range.
 
 #### Scenario: The note near the top
 
 - **WHEN** an HTML report covers the time range from 1 s to 7 s, read from 0 s
 - **THEN** it says "Only part of the file was checked: from 0:01.00 to 0:07.00. seizurecheck read
-  from 0:00.00 before the range."
+  from 0:00.00, so that the flashes and patterns just before the range count."
 
 ### Requirement: Nothing outside the time range
 

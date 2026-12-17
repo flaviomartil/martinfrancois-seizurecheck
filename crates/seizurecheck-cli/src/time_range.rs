@@ -118,7 +118,7 @@ pub fn beyond_the_file(range: TimeRange, end: Seconds) -> Option<String> {
 }
 
 /// The range as the report states it. A range without `--to` ends where the file does, at
-/// `end`. `margin_before` is how long before `--from` the first frame read starts, at
+/// `end`. The margin before is how long before `--from` the first frame read starts, at
 /// `read_from`: up to a frame longer than the margin the rule sets need, or shorter near the
 /// start of the file.
 pub fn stated(
