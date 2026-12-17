@@ -100,7 +100,7 @@ pub fn limit(
 
 /// Why the run gives no verdict when it decoded the whole file, which ends at `end`, and the
 /// range starts at or after that. A range that ends after the file ends checks to the end
-/// instead: `docs/adr/0395-a-range-that-ends-after-the-file-checks-to-the-end.md`.
+/// instead: `docs/adr/0407-a-range-that-ends-after-the-file-checks-to-the-end.md`.
 pub fn starts_after_the_file(range: TimeRange, end: Seconds) -> Option<String> {
     (range.from() >= end).then(|| {
         format!(

@@ -395,7 +395,7 @@ fn a_time_range_the_file_does_not_have_gets_no_verdict() {
     assert_refused(
         &directory,
         &video,
-        &["--from", &after, "--to", &after],
+        &["--from", &after, "--to", &format!("{}", end + 2.0)],
         "the time range starts at",
     );
 }

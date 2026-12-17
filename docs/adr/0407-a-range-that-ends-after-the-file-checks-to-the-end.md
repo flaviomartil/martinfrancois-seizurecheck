@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-12
-decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13"]
+decision-makers: ["implementing coding agent of the contributor, as [issue 582](https://github.com/martinfrancois/seizurecheck/issues/582), which martinfrancois requested, proposed"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---

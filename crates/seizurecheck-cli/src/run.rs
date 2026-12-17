@@ -290,9 +290,9 @@ fn check_using(
     let (file_read, notes) = (read.decoded, read.notes);
     let end = file_read.end;
     if let (Some((range, _)), Some(end)) = (limited, end)
-        && range.from() >= end
+        && let Some(reason) = time_range::starts_after_the_file(range, end)
     {
-        return Err(NoVerdict::file(path, time_range::starts_after_the_file(range, end).unwrap()));
+        return Err(NoVerdict::file(path, reason));
     }
     analyzer.replay_recent_arc(file_read.last_frame_ends, |position, frame| {
         pictures.capture_arc(position, frame);

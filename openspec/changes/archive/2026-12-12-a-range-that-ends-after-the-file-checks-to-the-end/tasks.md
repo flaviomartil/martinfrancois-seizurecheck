@@ -19,7 +19,7 @@
 
 ## 3. Records
 
-- [x] 3.1 ADR 0395, the note in ADR 0154 and the entry in `docs/README.md`
+- [x] 3.1 ADR 0407, the note in ADR 0154 and the entry in `docs/README.md`
 
 ## Workflow follow-up
 

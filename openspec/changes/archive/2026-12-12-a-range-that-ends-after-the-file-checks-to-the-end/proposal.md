@@ -33,4 +33,4 @@ None.
   (the check after decoding), the help of `--to`, and `tests/time_range.rs`.
 - `crates/seizurecheck-report`: the stated range carries whether it ends at the file end, and the
   HTML words say so. The JSON report and its schema are unchanged.
-- `docs/reading-the-output.md` and ADR 0154, narrowed by the new ADR 0395.
+- `docs/reading-the-output.md` and ADR 0154, narrowed by the new ADR 0407.
