@@ -104,11 +104,10 @@ promise ([What a pass does not cover](what-a-pass-does-not-cover.md)).
 
 ## Stationary patterns
 
-**What the limit measures.** A regular pattern of clearly discernible stripes that stays still,
-on screen for 0.5 s or longer, with more than 5 stripe pairs (ISO 9241-391: more than 8) and over
-more than 40% of the frame. ITU-R BT.1702-3, Ofcom, ISO and NHK/JBA have this rule; WCAG and the
-Trace proposal have no pattern rule. Neighbouring stripes have to differ by the flash critical
-difference.
+**What the limit measures.** A regular pattern of clearly discernible stripes that stays still, on
+screen for 0.5 s or longer, with more than 5 stripe pairs (ISO 9241-391: more than 8), covering more
+than 40% of the frame. ITU-R BT.1702-3, Ofcom, ISO and NHK/JBA have this rule; WCAG and the Trace
+proposal have no pattern rule. Neighbouring stripes have to differ by the flash critical difference.
 
 **What to change.**
 
@@ -131,13 +130,14 @@ promise ([What a pass does not cover](what-a-pass-does-not-cover.md)).
 ## Changing patterns
 
 **What the limit measures.** A regular pattern whose stripes change direction, oscillate, flash or
-reverse their contrast, on screen for 0.5 s or longer, with more than 5 stripe pairs and over more
+reverse their contrast, on screen for 0.5 s or longer, with more than 5 stripe pairs, covering more
 than 25% of the frame. The area limit is lower than for a stationary pattern. ISO 9241-391 judges a
 changing pattern as a recommendation and seizurecheck still reports it as a failure.
 
 **What to change.**
 
-- Let it stop changing, if it has 5 pairs or fewer: a stationary pattern keeps the 40% area limit.
+- Let it stop changing, if it covers no more than 40% of the frame: a stationary pattern has the
+  higher limit of 40%, and under ISO 9241-391 it fails only with more than 8 pairs.
 - Fewer stripe pairs, lower contrast, or a smaller pattern under 25% of the frame.
 - Remove the oscillation, flash or contrast reversal, or make it flow smoothly in one direction,
   which the texts exempt.
