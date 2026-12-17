@@ -208,8 +208,8 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
     );
     assert!(
         folded.contains(
-            "A stated screen and distance move both the flash windows and the band of stripe \
-             widths the pattern rules count"
+            "--shown-at, or a stated screen and distance, moves both the flash windows and the \
+             band of stripe widths the pattern rules count."
         ),
         "{help}"
     );
