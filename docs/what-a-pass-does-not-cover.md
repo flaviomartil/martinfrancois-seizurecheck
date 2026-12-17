@@ -4,8 +4,8 @@ A pass from seizurecheck is a verdict under the readings listed with it, on the 
 from the file, and nothing more.
 
 For editors, in short: a pass can miss the cases in this list. Each item links to its detailed row or
-rows further down, and every row stays on this page. The [glossary](../CONTEXT.md) defines verdict,
-rule set, transition, red flash, regular pattern and not checked.
+rows further down. The [glossary](../CONTEXT.md) defines verdict, rule set, transition, red flash,
+regular pattern and not checked.
 
 - [Flashes on an object that moves across the picture](#moving-object-flashes): seizurecheck compares
   each pixel with itself and follows no object, so a flashing object can move on without any pixel
@@ -15,11 +15,11 @@ rule set, transition, red flash, regular pattern and not checked.
   are measured as frames only, or as fields only up to where field measurement stops. See
   [issue 611](https://github.com/martinfrancois/seizurecheck/issues/611) for automatic field
   measurement. Where the fields were not measured, look for this case under Not checked in the
-  report. The summary Note, the HTML report and the JSON field `fields_not_measured` also say
-  "The fields were not measured: ..." and give the reason.
-- [Slow red changes](#gradual-red-flashes) and [changes that take longer than 66 ms to reach the
-  critical difference](#changes-slower-than-66-ms): a gradual move through saturated red, or a slow
-  rise or fall, can pass where a quicker change fails.
+  report. The summary and the HTML report then say "The fields were not measured:" and the reason,
+  and the JSON field `fields_not_measured` holds the reason.
+- [Slow red changes](#gradual-red-flashes) and, under the Trace Center proposal, [changes that take
+  longer than 66 ms to reach the critical difference](#changes-slower-than-66-ms): a gradual move
+  through saturated red, or a slow rise or fall, can pass where a quicker change fails.
 - [Stripe patterns outside the model](#what-seizurecheck-does-not-look-for), such as
   [turned rows of dots](#turned-dot-rows), [stripes with fine texture or grain on
   them](#textured-stripes) and [oscillations by less than half a
