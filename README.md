@@ -5,6 +5,7 @@ patterns that can trigger seizures in people with photosensitive epilepsy (PSE).
 
 - **Reads** a video you exported, such as an MP4 or MOV, or an animated GIF.
 - **Gives** a pass or a fail under each of [six published rule sets](#rule-sets), and says where and why it fails.
+- **Fast:** checks a two-hour 1080p film across all rule sets in under 15 minutes (over 8× real time, over 200 fps; [how long a film takes](#how-long-a-film-takes)).
 - **Runs** on your own machine, uploads nothing and sends no telemetry.
 - **Costs** nothing: [free and open source](#licence).
 
@@ -312,12 +313,18 @@ seizurecheck finds hazards. It does not write a corrected copy of a video
 
 ### How long a film takes
 
-The CLI checked the 12-minute *Tears of Steel* reference file in 4m40s on a
-24-core Intel Core Ultra 9 285. On four 1080p excerpts from the two-hour film
-*Dominion*, the CLI processed 17.4 frames per second on eight threads and 12.2
-on four under all six rule sets. Those rates project to about 2h53m and 4h06m
-for the full film. Scenes that require a detailed pattern check take longer.
-[Film measurements](docs/performance.md#native-1080p-feature-film).
+| Rule sets | Elapsed time&nbsp;¹ | Playback speed | Frames/s |
+| --- | ---: | ---: | ---: |
+| All six rule sets (default) | 14m 54s | 8.1× | 201 |
+| Ofcom Annex 1 (`--standard ofcom-annex-1`) | 12m 06s | 9.9× | 248 |
+
+¹ Measured with default settings (plus JSON output) on a 24-core Intel Core Ultra 9 285 desktop
+checking the two-hour 1080p H.264 copy of [*Dominion*](https://dominionmovement.com/download)
+(1920×1080, 25 fps, 179,995 frames, 4.6 GB MP4); see
+[native 1080p feature film measurements](docs/performance.md#native-1080p-feature-film) for full
+hardware details, methodology and reproduction steps. Times vary with frame count, resolution (4K
+has four times as many pixels as 1080p), processor core count, selected rule sets and pattern
+density.
 
 ### When a failure may come from motion
 
