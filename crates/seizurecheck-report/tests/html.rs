@@ -953,6 +953,18 @@ fn says_when_a_text_has_no_pattern_rule() {
 }
 
 #[test]
+fn says_that_wcag_2_3_1_is_level_a_and_which_criteria_are_not_checked() {
+    let html = html();
+
+    assert_eq!(
+        html.matches("Success Criterion 2.3.1, Level A. 2.3.2 and 2.2.2 are not checked.")
+            .count(),
+        2,
+        "once in the summary and once in the section of WCAG 2.3.1"
+    );
+}
+
+#[test]
 fn says_when_the_chart_shows_the_failures_only() {
     assert!(html().contains(
         "The chart shows the count during the failures only. Counts at or below the limit are \
@@ -1216,6 +1228,24 @@ fn names_the_limit_each_failure_of_the_relaxed_tier_breaks() {
         html.contains("Limit: the duration of the relaxed tier, flashing from 0:00.50 to 0:02.75")
     );
     assert!(html.contains("lasted 2.25 s (the limit is 2 s; more than 2 s fails)"));
+}
+
+/// The count above which the relaxed tier applies fails nothing on its own, so under the tier's
+/// strength or duration limit the measurement names it as that count, as the summary does, and
+/// not as a limit that fails.
+#[test]
+fn names_the_count_that_starts_the_relaxed_tier_in_a_measurement() {
+    let html = nhk_failing_html();
+
+    // The summary row of the first failure, its details, and the duration failure's details.
+    assert_eq!(
+        html.matches("at least 7 transitions in one second (more than 6)")
+            .count(),
+        3
+    );
+    assert!(
+        !html.contains("at least 7 transitions in one second (the limit is 6; more than 6 fails)")
+    );
 }
 
 #[test]
