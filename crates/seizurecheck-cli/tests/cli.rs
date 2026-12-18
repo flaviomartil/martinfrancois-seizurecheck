@@ -2121,6 +2121,11 @@ fn a_report_already_in_place_is_removed_when_a_later_one_fails() {
         "{}",
         stderr(&output)
     );
+    assert!(
+        !stderr(&output).contains(".seizurecheck-partial"),
+        "{}",
+        stderr(&output)
+    );
     assert!(!json.exists());
     assert!(html.is_dir());
     assert_eq!(partial_files(&directory), Vec::<String>::new());

@@ -108,6 +108,7 @@ enum AvailableMemory {
 /// Checks the file and gives exit code 0 or 1, or why there is no verdict.
 fn check(check: &Check) -> Result<u8, NoVerdict> {
     refuse_clashing_report_paths(check)?;
+    refuse_unwritable_report_paths(check)?;
     // Hash the input synchronously before decoding begins (ADR 0107) and reuse across retries.
     let input = input_file(&check.file)?;
     let decode_threads = if check.time_range.is_none() && check.threads.get() >= 4 {
@@ -1775,6 +1776,85 @@ fn reports_in_one_file(path: &Path) -> NoVerdict {
     ))
 }
 
+/// A report path whose directory takes no file ends the run before the file to check is read,
+/// so an hour of analysis is not thrown away for a path that was wrong from the start. The
+/// probe creates the side file the final write makes, in the report's directory, and drops it,
+/// which removes it. The report the run writes without being asked is not probed: it falls
+/// back to the directory for temporary files already
+/// (`docs/adr/0356-a-run-writes-the-html-report-without-being-asked.md`).
+/// `docs/adr/0413-a-report-path-is-checked-before-the-file-is-read.md` records why the probe
+/// makes a side file and not the report itself.
+fn refuse_unwritable_report_paths(check: &Check) -> Result<(), NoVerdict> {
+    let json = match &check.json {
+        Some(Destination::File(path)) => Some(("--json", path)),
+        _ => None,
+    };
+    for (option, report) in json
+        .into_iter()
+        .chain(check.html.path().map(|path| ("--html", path)))
+    {
+        if report.file_name().is_none() {
+            return Err(NoVerdict::before_checking(format!(
+                "{option} {}: the path names no file for a report",
+                report.display()
+            )));
+        }
+        // Dropping the side file removes it, as an unplaced side file is removed.
+        let probe = side_file(report, "", false).map_err(|error| {
+            NoVerdict::before_checking(format!(
+                "{option} {}: {}",
+                report.display(),
+                report_reason(report, &error)
+            ))
+        })?;
+        drop(probe);
+    }
+    Ok(())
+}
+
+/// Why a file beside `path` could not be created or moved to `path`, in words that name the
+/// report's directory and not the side file the write made: `tempfile` puts that file's path in
+/// its error, and the user never asked for it.
+fn report_reason(path: &Path, error: &io::Error) -> String {
+    let directory = directory_of(path);
+    match error.kind() {
+        // Windows says a path under a regular file does not exist, where Unix says it is not a
+        // directory. The regular file is named in both, so the words are the same.
+        io::ErrorKind::NotFound if matches!(directory.metadata(), Ok(entry) if !entry.is_dir()) => {
+            format!(
+                "cannot create a file in {}: not a directory",
+                directory.display()
+            )
+        }
+        io::ErrorKind::NotFound => {
+            format!("the directory {} does not exist", directory.display())
+        }
+        io::ErrorKind::PermissionDenied => {
+            format!(
+                "cannot create a file in {}: permission denied",
+                directory.display()
+            )
+        }
+        io::ErrorKind::NotADirectory => {
+            format!(
+                "cannot create a file in {}: not a directory",
+                directory.display()
+            )
+        }
+        _ => error_words(error),
+    }
+}
+
+/// The words of `error` without the path `tempfile` adds for the side file it tried to make.
+fn error_words(error: &io::Error) -> String {
+    error
+        .to_string()
+        .split(" at path \"")
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
 fn same_file(one: &Path, other: &Path) -> bool {
     match (resolved(one), resolved(other)) {
         (Some(one), Some(other)) => one == other,
@@ -2109,7 +2189,7 @@ fn place_one(
 }
 
 fn reason(path: &Path, error: &io::Error) -> String {
-    format!("{}: {error}", path.display())
+    format!("{}: {}", path.display(), report_reason(path, error))
 }
 
 /// Whether `path` names a report this run already placed, as two paths that differ only in case
@@ -2214,8 +2294,9 @@ fn side_file_stream(
 
 fn cannot_write(path: &Path, error: &io::Error) -> NoVerdict {
     NoVerdict::run(format!(
-        "cannot write the report {}: {error}",
-        path.display()
+        "cannot write the report {}: {}",
+        path.display(),
+        report_reason(path, error)
     ))
 }
 
@@ -2316,7 +2397,7 @@ mod tests {
 
     use seizurecheck_decode::Backdrop;
 
-    use super::{field_memory_warning, input_file, same_file, unchanged};
+    use super::{field_memory_warning, input_file, report_reason, same_file, unchanged};
     #[cfg(unix)]
     use super::{names_a_placed_report, write_everything};
     use crate::memory::Fit;
@@ -2437,6 +2518,35 @@ mod tests {
             .expect_err("a file is not a directory");
 
         assert_eq!(error.kind(), std::io::ErrorKind::NotADirectory);
+    }
+
+    /// A path under a regular file takes no file, and the words say so: Windows reports that
+    /// path as missing, where Unix reports it as not a directory.
+    #[test]
+    fn a_report_under_a_regular_file_says_that_no_file_can_be_created() {
+        let directory = scratch("a_report_under_a_regular_file_says_that_no_file_can_be_created");
+        let regular_file = directory.join("file.txt");
+        std::fs::write(&regular_file, "kept\n").expect("the regular file is written");
+
+        assert_eq!(
+            report_reason(
+                &regular_file.join("report.json"),
+                &std::io::Error::from(std::io::ErrorKind::NotFound)
+            ),
+            format!(
+                "cannot create a file in {}: not a directory",
+                regular_file.display()
+            )
+        );
+
+        let missing = directory.join("missing");
+        assert_eq!(
+            report_reason(
+                &missing.join("report.json"),
+                &std::io::Error::from(std::io::ErrorKind::NotFound)
+            ),
+            format!("the directory {} does not exist", missing.display())
+        );
     }
 
     #[test]
