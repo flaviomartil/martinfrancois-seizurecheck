@@ -972,6 +972,74 @@ impl Boxes {
 
     /// Runs whole-pixel block matching, the backward check against `N - 2`,
     /// and the 5-step repeat test across tile rows in parallel on `bands`.
+    /// Measures motion-explained transitions using pre-captured per-band active
+    /// admitted-transition bitmasks (`(first_row, words)`), avoiding any access
+    /// to counter rings so next-batch Phase-1 overlap can proceed freely.
+    pub(crate) fn measure_motion_from_bands(
+        self,
+        motion_bands: &[(usize, std::sync::Arc<Vec<u64>>)],
+        motion: MotionContext<'_>,
+        bands: &Bands,
+    ) -> u64 {
+        if motion_bands.is_empty() || self.width == 0 || self.height == 0 {
+            return 0;
+        }
+        let width = self.width;
+        let height = self.height;
+        let words_per_row = width.div_ceil(64);
+        let mut row_lookup: Vec<Option<(&[u64], usize)>> = vec![None; height];
+        let mut active_y0 = height;
+        let mut active_y1 = 0_usize;
+        for (first_row, words) in motion_bands {
+            if words.is_empty() {
+                continue;
+            }
+            let rows = words.len() / words_per_row;
+            for r in 0..rows {
+                let y = *first_row + r;
+                if y < height {
+                    row_lookup[y] = Some((words.as_slice(), r * words_per_row));
+                    active_y0 = active_y0.min(y);
+                    active_y1 = active_y1.max(y + 1);
+                }
+            }
+        }
+        if active_y0 >= active_y1 {
+            return 0;
+        }
+        self.measure_motion_in_rows(motion, bands, active_y0..active_y1, |tile, visit| {
+            let w0 = tile.x0 >> 6;
+            let w1 = (tile.x1 - 1) >> 6;
+            for (row_off, entry) in row_lookup[tile.y0..tile.y1].iter().enumerate() {
+                let Some((words, row_base)) = *entry else {
+                    continue;
+                };
+                let y = tile.y0 + row_off;
+                for w in w0..=w1 {
+                    let mut mask = words[row_base + w];
+                    if mask == 0 {
+                        continue;
+                    }
+                    let word_x0 = w << 6;
+                    if word_x0 < tile.x0 {
+                        mask &= !0_u64 << (tile.x0 - word_x0);
+                    }
+                    let word_x1 = word_x0 + 64;
+                    if word_x1 > tile.x1 {
+                        mask &= (1_u64 << (tile.x1 - word_x0)) - 1;
+                    }
+                    while mask != 0 {
+                        let bit = mask.trailing_zeros() as usize;
+                        mask &= mask - 1;
+                        if !visit(word_x0 + bit, y) {
+                            return;
+                        }
+                    }
+                }
+            }
+        })
+    }
+
     fn measure_motion(
         self,
         motion: MotionContext<'_>,

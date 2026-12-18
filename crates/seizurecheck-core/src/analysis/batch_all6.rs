@@ -6755,6 +6755,7 @@ impl Analyzer {
                                     },
                                     first_box_row: 0,
                                     box_counts: Vec::new(),
+                                    motion_bands: Vec::new(),
                                     tier: None,
                                 });
                                 if let Some(ppos) = reuse_ppos {
@@ -7028,7 +7029,13 @@ impl Analyzer {
                                 cur_bounds: Some(&cur_b),
                                 prev_bounds: Some(&prev_b),
                             };
-                            bal.motion = if let Some(pi_ci) = raw_parent_ci {
+                            bal.motion = if !snap.motion_bands.is_empty() {
+                                self.boxes.measure_motion_from_bands(
+                                    &snap.motion_bands,
+                                    motion_ctx,
+                                    &self.bands,
+                                )
+                            } else if let Some(pi_ci) = raw_parent_ci {
                                 let child_stage = &self.countings[ci];
                                 let parent_stage = &self.countings[pi_ci];
                                 self.boxes.measure_motion_packed_at_frame(
@@ -7164,8 +7171,7 @@ impl Analyzer {
             motion_caches: prep_motion_caches,
             ..
         } = prep_lum_sources;
-        let has_fused_balance = fused_tasks.iter().any(|t| t.balance_di.is_some());
-        let can_overlap_next = can_overlap_next && !has_fused_balance;
+
         let fused_snaps =
             (!fused_tasks.is_empty() || !bounds_jobs.is_empty()).then_some(All6FusedSnapsPlan {
                 tasks: fused_tasks,
@@ -7822,6 +7828,13 @@ impl Analyzer {
                     snap.area.bounds = bounds;
                 }
             }
+            let mut fs_motion_dedup: Vec<(
+                usize,
+                FrameNumber,
+                u32,
+                Vec<crate::flash::counting::MotionBandMask>,
+                u64,
+            )> = Vec::new();
             for (t_idx, task) in fs.tasks.into_iter().enumerate() {
                 if let Some(mut snap) = merged_tasks[t_idx].take() {
                     let mut bal = if snap.box_counts.is_empty() {
@@ -7831,26 +7844,41 @@ impl Analyzer {
                         snap.box_counts.clear();
                         b
                     };
+                    let motion_bands = std::mem::take(&mut snap.motion_bands);
                     if let Some(ref mut b) = bal
                         && let Some(di) = task.balance_di
+                        && !motion_bands.is_empty()
                     {
                         let det =
                             &self.detections[super::stages::detection_for(&self.detections, di)];
-                        if let Some(((cur, cur_b), (prev, prev_b), (before, _))) =
+                        let residual = crate::flash::balance::motion_residual(
+                            det.critical_difference.least_change_cd_m2,
+                        );
+                        if let Some(&(_, _, _, _, cached_m)) =
+                            fs_motion_dedup
+                                .iter()
+                                .find(|(pi, fnum, res, prev_bands, _)| {
+                                    *pi == det.photometry
+                                        && *fnum == task.target_frame
+                                        && *res == residual
+                                        && prev_bands.len() == motion_bands.len()
+                                        && prev_bands.iter().zip(&motion_bands).all(
+                                            |((r0, a0), (r1, a1))| {
+                                                r0 == r1
+                                                    && (Arc::ptr_eq(a0, a1)
+                                                        || crate::bands::same(a0, a1))
+                                            },
+                                        )
+                                })
+                        {
+                            b.motion = cached_m;
+                        } else if let Some(((cur, cur_b), (prev, prev_b), (before, _))) =
                             motion_lum_sources.triple(
                                 det.photometry,
                                 task.target_frame,
                                 &self.bands,
                             )
                         {
-                            let packed_src: &[Option<PackedBandBits>] = if di == fs.wcag_di {
-                                prep.wcag_packed_all_frames[task.f].as_slice()
-                            } else {
-                                prep.reduced_frames[task.f].packed_last_lum_all[di].as_slice()
-                            };
-                            let residual = crate::flash::balance::motion_residual(
-                                det.critical_difference.least_change_cd_m2,
-                            );
                             let shift_cache = motion_lum_sources.shift_cache(
                                 det.photometry,
                                 task.target_frame,
@@ -7866,33 +7894,19 @@ impl Analyzer {
                                 cur_bounds: Some(&cur_b),
                                 prev_bounds: Some(&prev_b),
                             };
-                            b.motion = if let Some(pi_ci) = task.parent_ci {
-                                let child_stage = &self.countings[task.ci];
-                                let parent_stage = &self.countings[pi_ci];
-                                self.boxes.measure_motion_packed_at_frame(
-                                    &child_stage.counter,
-                                    Some((&parent_stage.counter, &child_stage.twin_detached)),
-                                    task.place,
-                                    task.target_frame,
-                                    task.target_wf,
-                                    packed_src,
-                                    None,
-                                    motion_ctx,
-                                    &self.bands,
-                                )
-                            } else {
-                                self.boxes.measure_motion_packed_at_frame(
-                                    &self.countings[task.ci].counter,
-                                    None,
-                                    task.place,
-                                    task.target_frame,
-                                    task.target_wf,
-                                    packed_src,
-                                    None,
-                                    motion_ctx,
-                                    &self.bands,
-                                )
-                            };
+                            let m = self.boxes.measure_motion_from_bands(
+                                &motion_bands,
+                                motion_ctx,
+                                &self.bands,
+                            );
+                            b.motion = m;
+                            fs_motion_dedup.push((
+                                det.photometry,
+                                task.target_frame,
+                                residual,
+                                motion_bands,
+                                m,
+                            ));
                         }
                     }
                     let slot = &mut prep.precomputed_all6[task.f][task.bpos];
@@ -9991,6 +10005,7 @@ fn run_all6_fused_snaps(
                                             area: FlashArea::default(),
                                             first_box_row: prev_snap.first_box_row,
                                             box_counts: prev_snap.box_counts.clone(),
+                                            motion_bands: prev_snap.motion_bands.clone(),
                                             tier: None,
                                         });
                                     }
@@ -10011,15 +10026,21 @@ fn run_all6_fused_snaps(
                                         area.under[2] = area.under[0];
                                         area.under[3] = area.under[1];
                                     }
-                                    let (first_box_row, box_counts) = if task.balance_di.is_some() {
-                                        (prev_snap.first_box_row, prev_snap.box_counts.clone())
-                                    } else {
-                                        (0, Vec::new())
-                                    };
+                                    let (first_box_row, box_counts, motion_bands) =
+                                        if task.balance_di.is_some() {
+                                            (
+                                                prev_snap.first_box_row,
+                                                prev_snap.box_counts.clone(),
+                                                prev_snap.motion_bands.clone(),
+                                            )
+                                        } else {
+                                            (0, Vec::new(), Vec::new())
+                                        };
                                     out[t_idx] = Some(BatchOverSnap {
                                         area,
                                         first_box_row,
                                         box_counts,
+                                        motion_bands,
                                         tier: None,
                                     });
                                     reused = true;
@@ -10059,6 +10080,7 @@ fn run_all6_fused_snaps(
                         let b_rows = (first_row + rows).div_ceil(box_side) - fbr;
                         let b_len = box_cols * b_rows;
                         let mut b_counts: Vec<[u32; 2]> = Vec::new();
+                        let mut b_motion_words: Vec<u64> = Vec::new();
                         if width_mul64 {
                             let blocks_per_row = width / 64;
                             let thresh = task.place + 1;
@@ -10106,7 +10128,9 @@ fn run_all6_fused_snaps(
                                         }
                                         if b_counts.is_empty() {
                                             b_counts.resize(b_len, [0_u32; 2]);
+                                            b_motion_words.resize(rows * words_per_row, 0_u64);
                                         }
+                                        b_motion_words[w_idx] |= active;
                                         let box_row = (first_row + row) / box_side - fbr;
                                         let of_row =
                                             &mut b_counts[box_row * box_cols..][..box_cols];
@@ -10180,7 +10204,9 @@ fn run_all6_fused_snaps(
                                         }
                                         if b_counts.is_empty() {
                                             b_counts.resize(b_len, [0_u32; 2]);
+                                            b_motion_words.resize(rows * words_per_row, 0_u64);
                                         }
+                                        b_motion_words[w_base + bx] |= active;
                                         let of_row =
                                             &mut b_counts[box_row * box_cols..][..box_cols];
                                         if box_aligned {
@@ -10270,6 +10296,7 @@ fn run_all6_fused_snaps(
                                 area: FlashArea::default(),
                                 first_box_row: fbr,
                                 box_counts: b_counts,
+                                motion_bands: vec![(first_row, Arc::new(b_motion_words))],
                                 tier: None,
                             });
                         }
@@ -10794,6 +10821,7 @@ fn run_fused_snaps_on_band(
                                     area: FlashArea::default(),
                                     first_box_row: prev_snap.first_box_row,
                                     box_counts: prev_snap.box_counts.clone(),
+                                    motion_bands: prev_snap.motion_bands.clone(),
                                     tier: None,
                                 });
                             }
@@ -10814,15 +10842,21 @@ fn run_fused_snaps_on_band(
                                 area.under[2] = area.under[0];
                                 area.under[3] = area.under[1];
                             }
-                            let (first_box_row, box_counts) = if task.balance_di.is_some() {
-                                (prev_snap.first_box_row, prev_snap.box_counts.clone())
-                            } else {
-                                (0, Vec::new())
-                            };
+                            let (first_box_row, box_counts, motion_bands) =
+                                if task.balance_di.is_some() {
+                                    (
+                                        prev_snap.first_box_row,
+                                        prev_snap.box_counts.clone(),
+                                        prev_snap.motion_bands.clone(),
+                                    )
+                                } else {
+                                    (0, Vec::new(), Vec::new())
+                                };
                             out[t_idx] = Some(BatchOverSnap {
                                 area,
                                 first_box_row,
                                 box_counts,
+                                motion_bands,
                                 tier: None,
                             });
                             reused = true;
@@ -10867,6 +10901,7 @@ fn run_fused_snaps_on_band(
                 let b_rows = (first_row + rows).div_ceil(box_side) - fbr;
                 let b_len = box_cols * b_rows;
                 let mut b_counts: Vec<[u32; 2]> = Vec::new();
+                let mut b_motion_words: Vec<u64> = Vec::new();
                 let thresh = task.place + 1;
                 let use_fast_cnt = self_cnt.is_some() && (p_bs.is_none() || parent_cnt.is_some());
                 let self_ge4 = if p_bs.is_none() && thresh >= 4 {
@@ -10909,7 +10944,9 @@ fn run_fused_snaps_on_band(
                             }
                             if b_counts.is_empty() {
                                 b_counts.resize(b_len, [0_u32; 2]);
+                                b_motion_words.resize(rows * words_per_row, 0_u64);
                             }
+                            b_motion_words[w_idx] |= active;
                             let box_row = (first_row + row) / box_side - fbr;
                             let of_row = &mut b_counts[box_row * box_cols..][..box_cols];
                             if box_aligned {
@@ -10981,7 +11018,9 @@ fn run_fused_snaps_on_band(
                             }
                             if b_counts.is_empty() {
                                 b_counts.resize(b_len, [0_u32; 2]);
+                                b_motion_words.resize(rows * words_per_row, 0_u64);
                             }
+                            b_motion_words[w_base + bx] |= active;
                             let of_row = &mut b_counts[box_row * box_cols..][..box_cols];
                             if box_aligned {
                                 let of_box = &mut of_row[(bx * 64) / box_side];
@@ -11010,6 +11049,7 @@ fn run_fused_snaps_on_band(
                         area: FlashArea::default(),
                         first_box_row: fbr,
                         box_counts: b_counts,
+                        motion_bands: vec![(first_row, Arc::new(b_motion_words))],
                         tier: None,
                     });
                 }
@@ -13462,6 +13502,7 @@ mod tests {
                                         },
                                         first_box_row: b / 4,
                                         box_counts: vec![[seed % 7, (seed + 1) % 5]; box_cols],
+                                        motion_bands: Vec::new(),
                                         tier: None,
                                     },
                                 ));
