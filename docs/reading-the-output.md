@@ -499,10 +499,10 @@ file.
 
 Under the Trace Center proposal on its own, the frames before the margin are decoded and skipped, so
 a check of a range near the end of a long file still takes the time to decode the file up to there.
-Decoding stops after the margin and the few frames the decoder reads ahead, so seizurecheck does not
-see damage later in the file, and the JSON report gives no duration for the file. A range that ends
-where it starts or before, or that starts or ends after the end of the file, gets no verdict and
-exit code 2.
+Whatever the rule sets, decoding stops after the range, any margin after it and the few frames the
+decoder reads ahead, so seizurecheck does not see damage later in the file, and the JSON report
+gives no duration for the file. A range that ends where it starts or before, or that starts or ends
+after the end of the file, gets no verdict and exit code 2.
 
 ## How many threads the analysis takes
 
