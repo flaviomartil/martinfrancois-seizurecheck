@@ -69,8 +69,84 @@ struct Tile {
     y1: usize,
 }
 
-type TileBoundsRow = Vec<(u32, u32)>;
-type TileBoundsGrid = Vec<TileBoundsRow>;
+/// Flat row-major grid of per-tile `(min, max)` luminance bounds for one frame.
+#[derive(Debug)]
+pub(crate) struct TileBounds {
+    cols: usize,
+    data: Vec<(u32, u32)>,
+}
+
+impl TileBounds {
+    pub(crate) fn empty(cols: usize, rows: usize) -> Self {
+        Self {
+            cols,
+            data: vec![(u32::MAX, 0_u32); cols * rows],
+        }
+    }
+
+    #[inline]
+    pub(crate) fn row(&self, ty: usize) -> &[(u32, u32)] {
+        let start = ty * self.cols;
+        &self.data[start..start + self.cols]
+    }
+
+    #[inline]
+    pub(crate) fn row_mut(&mut self, ty: usize) -> &mut [(u32, u32)] {
+        let start = ty * self.cols;
+        &mut self.data[start..start + self.cols]
+    }
+
+    /// Computes per-tile `(min, max)` bounds for a single luminance plane.
+    pub(crate) fn from_plane(
+        plane: &[u32],
+        width: usize,
+        height: usize,
+        tile_side: usize,
+        bands: &Bands,
+    ) -> Self {
+        let tile_cols = width.div_ceil(tile_side);
+        let tile_rows = height.div_ceil(tile_side);
+        let jobs: Vec<usize> = (0..tile_rows).collect();
+        let rows: Vec<Vec<(u32, u32)>> = bands.run(jobs, |ty| {
+            let y0 = ty * tile_side;
+            let y1 = (y0 + tile_side).min(height);
+            let mut out = vec![(u32::MAX, 0_u32); tile_cols];
+            for y in y0..y1 {
+                let row_slice = &plane[y * width..(y + 1) * width];
+                fold_row_into_tile_bounds(row_slice, tile_side, &mut out);
+            }
+            out
+        });
+        let mut data = Vec::with_capacity(tile_cols * tile_rows);
+        for row in rows {
+            data.extend_from_slice(&row);
+        }
+        Self {
+            cols: tile_cols,
+            data,
+        }
+    }
+}
+
+/// Folds one horizontal row of luminance samples into per-tile `(min, max)` bounds.
+#[inline]
+pub(crate) fn fold_row_into_tile_bounds(
+    row_lum: &[u32],
+    tile_side: usize,
+    row_bounds: &mut [(u32, u32)],
+) {
+    for (chunk, dst) in row_lum.chunks(tile_side).zip(row_bounds.iter_mut()) {
+        let mut lo = dst.0;
+        let mut hi = dst.1;
+        for &v in chunk {
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+        *dst = (lo, hi);
+    }
+}
+
+type TileBoundsGrid = TileBounds;
 type MotionCacheEntry = (
     (super::clock::FrameNumber, u32),
     std::sync::Arc<FrameShiftCache>,
@@ -142,6 +218,8 @@ pub(crate) struct MotionContext<'a> {
     pub(crate) before_previous: &'a [u32],
     pub(crate) residual: u32,
     pub(crate) shift_cache: Option<&'a FrameShiftCache>,
+    pub(crate) cur_bounds: Option<&'a TileBounds>,
+    pub(crate) prev_bounds: Option<&'a TileBounds>,
 }
 
 /// A quarter of the critical luminance difference, in photometry units
@@ -170,6 +248,8 @@ pub(crate) fn motion_context_from_history(
         before_previous,
         residual,
         shift_cache: None,
+        cur_bounds: None,
+        prev_bounds: None,
     })
 }
 
@@ -320,6 +400,10 @@ impl Boxes {
 
     /// Side of a block-matching tile in pixels: a quarter of a box, floored at 16
     /// so small frames still hold enough structure per tile to reject false matches.
+    pub(crate) fn tile_side_for(self) -> usize {
+        self.tile_side()
+    }
+
     fn tile_side(self) -> usize {
         (self.side / 4).max(16)
     }
@@ -931,11 +1015,26 @@ impl Boxes {
         // Build or reuse per-tile (min, max) bounds for `current` and `previous`,
         // and short-circuit immediately when the whole frame is disjoint by > residual.
         let owned_bounds;
-        let (cur_bounds, prev_bounds) = if let Some(cache) = motion.shift_cache {
-            let pair = if let Some(existing) = cache.bounds.get() {
-                existing
+        let (cur_bounds, prev_bounds) =
+            if let (Some(cb), Some(pb)) = (motion.cur_bounds, motion.prev_bounds) {
+                (cb, pb)
+            } else if let Some(cache) = motion.shift_cache {
+                let pair = if let Some(existing) = cache.bounds.get() {
+                    existing
+                } else {
+                    let computed = build_tile_bounds(
+                        motion.current,
+                        motion.previous,
+                        width,
+                        height,
+                        tile_side,
+                        bands,
+                    );
+                    cache.bounds.get_or_init(|| computed)
+                };
+                (&pair.0, &pair.1)
             } else {
-                let computed = build_tile_bounds(
+                owned_bounds = build_tile_bounds(
                     motion.current,
                     motion.previous,
                     width,
@@ -943,20 +1042,8 @@ impl Boxes {
                     tile_side,
                     bands,
                 );
-                cache.bounds.get_or_init(|| computed)
+                (&owned_bounds.0, &owned_bounds.1)
             };
-            (&pair.0, &pair.1)
-        } else {
-            owned_bounds = build_tile_bounds(
-                motion.current,
-                motion.previous,
-                width,
-                height,
-                tile_side,
-                bands,
-            );
-            (&owned_bounds.0, &owned_bounds.1)
-        };
 
         let disjoint = if let Some(cache) = motion.shift_cache {
             *cache
@@ -976,7 +1063,7 @@ impl Boxes {
                 tile_side,
                 tile_cols,
                 reach,
-                &cur_bounds[ty],
+                cur_bounds.row(ty),
                 prev_bounds,
                 &visit_active,
             )
@@ -1275,11 +1362,13 @@ impl<'a> LocalIntegral<'a> {
     }
 }
 
+#[cfg(test)]
 fn tile_min_max(plane: &[u32], width: usize, tile: Tile) -> (u32, u32) {
     let mut lo = u32::MAX;
     let mut hi = 0_u32;
     for y in tile.y0..tile.y1 {
-        for &v in &plane[y * width + tile.x0..y * width + tile.x1] {
+        let row = &plane[y * width + tile.x0..y * width + tile.x1];
+        for &v in row {
             lo = lo.min(v);
             hi = hi.max(v);
         }
@@ -1298,27 +1387,35 @@ fn build_tile_bounds(
     let tile_cols = width.div_ceil(tile_side);
     let tile_rows = height.div_ceil(tile_side);
     let jobs: Vec<usize> = (0..tile_rows).collect();
-    let pairs: Vec<(TileBoundsRow, TileBoundsRow)> = bands.run(jobs, |ty| {
+    let pairs = bands.run(jobs, |ty| {
         let y0 = ty * tile_side;
         let y1 = (y0 + tile_side).min(height);
-        let mut c_row = Vec::with_capacity(tile_cols);
-        let mut p_row = Vec::with_capacity(tile_cols);
-        for tx in 0..tile_cols {
-            let x0 = tx * tile_side;
-            let x1 = (x0 + tile_side).min(width);
-            let tile = Tile { x0, x1, y0, y1 };
-            c_row.push(tile_min_max(current, width, tile));
-            p_row.push(tile_min_max(previous, width, tile));
+        let mut c_row = vec![(u32::MAX, 0_u32); tile_cols];
+        let mut p_row = vec![(u32::MAX, 0_u32); tile_cols];
+        for y in y0..y1 {
+            let row_start = y * width;
+            let row_end = row_start + width;
+            fold_row_into_tile_bounds(&current[row_start..row_end], tile_side, &mut c_row);
+            fold_row_into_tile_bounds(&previous[row_start..row_end], tile_side, &mut p_row);
         }
         (c_row, p_row)
     });
-    let mut cur_rows = Vec::with_capacity(tile_rows);
-    let mut prev_rows = Vec::with_capacity(tile_rows);
+    let mut cur_data = Vec::with_capacity(tile_cols * tile_rows);
+    let mut prev_data = Vec::with_capacity(tile_cols * tile_rows);
     for (c, p) in pairs {
-        cur_rows.push(c);
-        prev_rows.push(p);
+        cur_data.extend_from_slice(&c);
+        prev_data.extend_from_slice(&p);
     }
-    (cur_rows, prev_rows)
+    (
+        TileBounds {
+            cols: tile_cols,
+            data: cur_data,
+        },
+        TileBounds {
+            cols: tile_cols,
+            data: prev_data,
+        },
+    )
 }
 
 fn frames_globally_disjoint(
@@ -1328,26 +1425,22 @@ fn frames_globally_disjoint(
 ) -> bool {
     let mut cur_lo = u32::MAX;
     let mut cur_hi = 0_u32;
-    for row in cur_bounds {
-        for &(lo, hi) in row {
-            cur_lo = cur_lo.min(lo);
-            cur_hi = cur_hi.max(hi);
-        }
+    for &(lo, hi) in &cur_bounds.data {
+        cur_lo = cur_lo.min(lo);
+        cur_hi = cur_hi.max(hi);
     }
     let mut prev_lo = u32::MAX;
     let mut prev_hi = 0_u32;
-    for row in prev_bounds {
-        for &(lo, hi) in row {
-            prev_lo = prev_lo.min(lo);
-            prev_hi = prev_hi.max(hi);
-        }
+    for &(lo, hi) in &prev_bounds.data {
+        prev_lo = prev_lo.min(lo);
+        prev_hi = prev_hi.max(hi);
     }
     (cur_lo > prev_hi && u64::from(cur_lo - prev_hi) > residual)
         || (prev_lo > cur_hi && u64::from(prev_lo - cur_hi) > residual)
 }
 
 fn region_min_max(
-    bounds_rows: &TileBoundsGrid,
+    bounds: &TileBoundsGrid,
     tile_side: usize,
     width: usize,
     height: usize,
@@ -1360,8 +1453,8 @@ fn region_min_max(
     let ry1 = ((tile.y1 + reach).min(height).saturating_sub(1)) / tile_side;
     let mut lo = u32::MAX;
     let mut hi = 0_u32;
-    for row in &bounds_rows[ry0..=ry1] {
-        for &(bmin, bmax) in &row[rx0..=rx1] {
+    for ty in ry0..=ry1 {
+        for &(bmin, bmax) in &bounds.row(ty)[rx0..=rx1] {
             lo = lo.min(bmin);
             hi = hi.max(bmax);
         }

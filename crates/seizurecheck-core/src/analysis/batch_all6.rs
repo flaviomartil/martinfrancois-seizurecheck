@@ -667,22 +667,29 @@ pub(super) struct All6PreparedP1b {
     pre_older_band_red_after: [Vec<bool>; 2],
     pre_lum: [Vec<(FrameNumber, Arc<Vec<u32>>)>; 2],
     motion_batch_frames: Vec<Arc<Frame>>,
+    lum_cache: All6LumCache,
+    motion_caches: [crate::flash::balance::MotionCache; 2],
 }
 
 type LumPlaneArc = Arc<Vec<u32>>;
+type TileBoundsArc = Arc<crate::flash::balance::TileBounds>;
+type LumPlaneEntry = (LumPlaneArc, TileBoundsArc);
 type PreLumHistory = [Vec<(FrameNumber, LumPlaneArc)>; 2];
-type LumTriplePlanes = (LumPlaneArc, LumPlaneArc, LumPlaneArc);
-type LumPlaneMap = std::collections::HashMap<(usize, FrameNumber), LumPlaneArc>;
+type LumTailHistory = [Vec<(FrameNumber, LumPlaneArc, TileBoundsArc)>; 2];
+type LumTripleEntries = (LumPlaneEntry, LumPlaneEntry, LumPlaneEntry);
+type LumPlaneMap = std::collections::HashMap<(usize, FrameNumber), LumPlaneEntry>;
 
 /// Read-only sources for lazy exact `u32` luminance reconstruction on failing All-6 frames.
 struct All6LumSources<'a> {
     pre_lum: &'a PreLumHistory,
+    prev_lum_tail: LumTailHistory,
     prev_tail_frames: Vec<(FrameNumber, Arc<Frame>)>,
     batch_frames: &'a [Arc<Frame>],
     first_num: FrameNumber,
     photometers: [Arc<crate::photometry::Photometer>; 2],
     width: usize,
     height: usize,
+    tile_side: usize,
     cache: All6LumCache,
     motion_caches: [crate::flash::balance::MotionCache; 2],
 }
@@ -693,7 +700,7 @@ impl All6LumSources<'_> {
         pi: usize,
         number: FrameNumber,
         bands: &crate::bands::Bands,
-    ) -> Option<LumTriplePlanes> {
+    ) -> Option<LumTripleEntries> {
         self.cache.triple(self, pi, number, bands)
     }
 
@@ -711,27 +718,173 @@ impl All6LumSources<'_> {
 #[derive(Default)]
 struct All6LumCache {
     planes: std::sync::Mutex<LumPlaneMap>,
+    pool: std::sync::Mutex<Vec<Vec<u32>>>,
 }
 
 impl All6LumCache {
-    fn get_plane(
+    fn with_pool(pool: Vec<Vec<u32>>) -> Self {
+        Self {
+            planes: std::sync::Mutex::new(std::collections::HashMap::new()),
+            pool: std::sync::Mutex::new(pool),
+        }
+    }
+
+    fn take_buf(&self, pixels: usize) -> Vec<u32> {
+        if let Some(mut buf) = self.pool.lock().expect("lum pool lock").pop() {
+            if buf.len() == pixels {
+                return buf;
+            }
+            buf.resize(pixels, 0);
+            return buf;
+        }
+        vec![0_u32; pixels]
+    }
+
+    fn drain_into_tail_and_pool(self, tail: &mut LumTailHistory, pool_out: &mut Vec<Vec<u32>>) {
+        const KEEP_TAIL: usize = 2;
+        const POOL_CAP: usize = 8;
+        let mut planes = self.planes.into_inner().expect("lum cache lock");
+        let mut pool = self.pool.into_inner().expect("lum pool lock");
+        let mut by_pi: [Vec<(FrameNumber, LumPlaneArc, TileBoundsArc)>; 2] =
+            [Vec::new(), Vec::new()];
+        for ((pi, num), (plane, bounds)) in planes.drain() {
+            if pi < 2 {
+                by_pi[pi].push((num, plane, bounds));
+            }
+        }
+        for (pi, entries) in by_pi.into_iter().enumerate() {
+            if entries.is_empty() {
+                continue;
+            }
+            let mut merged = std::mem::take(&mut tail[pi]);
+            merged.extend(entries);
+            merged.sort_unstable_by_key(|(n, _, _)| *n);
+            merged.dedup_by_key(|(n, _, _)| *n);
+            let split = merged.len().saturating_sub(KEEP_TAIL);
+            let kept = merged.split_off(split);
+            for (_, plane, _) in merged {
+                if pool.len() < POOL_CAP
+                    && let Ok(v) = Arc::try_unwrap(plane)
+                {
+                    pool.push(v);
+                }
+            }
+            tail[pi] = kept;
+        }
+        for buf in pool {
+            if pool_out.len() < POOL_CAP {
+                pool_out.push(buf);
+            }
+        }
+    }
+
+    fn decode_dual_plane(
+        &self,
+        src: &All6LumSources<'_>,
+        frame: &Frame,
+        bands: &crate::bands::Bands,
+    ) -> (LumPlaneEntry, LumPlaneEntry) {
+        let width = src.width;
+        let height = src.height;
+        let tile_side = src.tile_side;
+        let tile_cols = width.div_ceil(tile_side);
+        let tile_rows = height.div_ceil(tile_side);
+        let pixels = width * height;
+        let p0 = &src.photometers[0];
+        let p1 = &src.photometers[1];
+        let mut lum0 = self.take_buf(pixels);
+        let mut lum1 = self.take_buf(pixels);
+        let band_bounds = bands.map_two(&mut lum0, &mut lum1, |first, b0, b1| {
+            let first_row = first / width;
+            let end_row = first_row + b0.len() / width;
+            let first_ty = first_row / tile_side;
+            let span_tys = end_row.div_ceil(tile_side) - first_ty;
+            let mut tb0 = vec![(u32::MAX, 0_u32); span_tys * tile_cols];
+            let mut tb1 = vec![(u32::MAX, 0_u32); span_tys * tile_cols];
+            let mut rgb = vec![[0_u8; 3]; width];
+            for ((row, r0), r1) in (first_row..)
+                .zip(b0.chunks_exact_mut(width))
+                .zip(b1.chunks_exact_mut(width))
+            {
+                crate::conversion::rgb_row_into(frame, row, &mut rgb);
+                p0.luminance_row_u8(&rgb, r0);
+                p1.luminance_row_u8(&rgb, r1);
+                let off = (row / tile_side - first_ty) * tile_cols;
+                crate::flash::balance::fold_row_into_tile_bounds(
+                    r0,
+                    tile_side,
+                    &mut tb0[off..off + tile_cols],
+                );
+                crate::flash::balance::fold_row_into_tile_bounds(
+                    r1,
+                    tile_side,
+                    &mut tb1[off..off + tile_cols],
+                );
+            }
+            (first_ty, span_tys, tb0, tb1)
+        });
+        let mut bounds0 = crate::flash::balance::TileBounds::empty(tile_cols, tile_rows);
+        let mut bounds1 = crate::flash::balance::TileBounds::empty(tile_cols, tile_rows);
+        for (first_ty, span_tys, tb0, tb1) in band_bounds {
+            for rel in 0..span_tys {
+                let off = rel * tile_cols;
+                for (dst, &(lo, hi)) in bounds0
+                    .row_mut(first_ty + rel)
+                    .iter_mut()
+                    .zip(&tb0[off..off + tile_cols])
+                {
+                    dst.0 = dst.0.min(lo);
+                    dst.1 = dst.1.max(hi);
+                }
+                for (dst, &(lo, hi)) in bounds1
+                    .row_mut(first_ty + rel)
+                    .iter_mut()
+                    .zip(&tb1[off..off + tile_cols])
+                {
+                    dst.0 = dst.0.min(lo);
+                    dst.1 = dst.1.max(hi);
+                }
+            }
+        }
+        (
+            (Arc::new(lum0), Arc::new(bounds0)),
+            (Arc::new(lum1), Arc::new(bounds1)),
+        )
+    }
+
+    fn get_entry(
         &self,
         src: &All6LumSources<'_>,
         pi: usize,
         num: FrameNumber,
         bands: &crate::bands::Bands,
-    ) -> Option<Arc<Vec<u32>>> {
-        if let Some(plane) = self
+    ) -> Option<LumPlaneEntry> {
+        if let Some(entry) = self
             .planes
             .lock()
             .expect("lum cache lock")
             .get(&(pi, num))
             .cloned()
         {
-            return Some(plane);
+            return Some(entry);
+        }
+        if let Some((_, plane, bounds)) = src.prev_lum_tail[pi].iter().find(|(n, _, _)| *n == num) {
+            return Some((Arc::clone(plane), Arc::clone(bounds)));
         }
         if let Some((_, plane)) = src.pre_lum[pi].iter().find(|(n, _)| *n == num) {
-            return Some(Arc::clone(plane));
+            let bounds = Arc::new(crate::flash::balance::TileBounds::from_plane(
+                plane,
+                src.width,
+                src.height,
+                src.tile_side,
+                bands,
+            ));
+            let entry = (Arc::clone(plane), bounds);
+            self.planes
+                .lock()
+                .expect("lum cache lock")
+                .insert((pi, num), entry.clone());
+            return Some(entry);
         }
         let frame: &Frame = if num >= src.first_num {
             src.batch_frames
@@ -743,23 +896,12 @@ impl All6LumCache {
                 .find(|(n, _)| *n == num)
                 .map(|(_, f)| f.as_ref())?
         };
-        let width = src.width;
-        let pixels = width * src.height;
-        let photometer = &src.photometers[pi];
-        let mut lum = vec![0_u32; pixels];
-        bands.map(&mut lum, |first, band| {
-            let mut rgb = vec![[0_u8; 3]; width];
-            for (row, out_row) in (first / width..).zip(band.chunks_exact_mut(width)) {
-                crate::conversion::rgb_row_into(frame, row, &mut rgb);
-                photometer.luminance_row_u8(&rgb, out_row);
-            }
-        });
-        let arc = Arc::new(lum);
-        self.planes
-            .lock()
-            .expect("lum cache lock")
-            .insert((pi, num), Arc::clone(&arc));
-        Some(arc)
+        let (e0, e1) = self.decode_dual_plane(src, frame, bands);
+        let mut guard = self.planes.lock().expect("lum cache lock");
+        let ret0 = guard.entry((0, num)).or_insert_with(|| e0.clone()).clone();
+        let ret1 = guard.entry((1, num)).or_insert_with(|| e1.clone()).clone();
+        drop(guard);
+        Some(if pi == 0 { ret0 } else { ret1 })
     }
 
     fn triple(
@@ -768,15 +910,15 @@ impl All6LumCache {
         pi: usize,
         number: FrameNumber,
         bands: &crate::bands::Bands,
-    ) -> Option<LumTriplePlanes> {
+    ) -> Option<LumTripleEntries> {
         let prev_num = number.checked_sub(1)?;
         let before_num = number.checked_sub(2)?;
         if before_num == 0 {
             return None;
         }
-        let cur = self.get_plane(src, pi, number, bands)?;
-        let prev = self.get_plane(src, pi, prev_num, bands)?;
-        let before = self.get_plane(src, pi, before_num, bands)?;
+        let cur = self.get_entry(src, pi, number, bands)?;
+        let prev = self.get_entry(src, pi, prev_num, bands)?;
+        let before = self.get_entry(src, pi, before_num, bands)?;
         Some((cur, prev, before))
     }
 }
@@ -6443,6 +6585,22 @@ impl Analyzer {
         let mut bounds_aliases: Vec<(usize, usize, bool, usize)> = Vec::new();
         let mut reuse_bounds_from_task: Vec<(usize, usize, bool, usize)> = Vec::new();
         let mut reuse_balance_pairs: Vec<(usize, usize, usize)> = Vec::new();
+        let prep_lum_sources = All6LumSources {
+            pre_lum: &pre_lum,
+            prev_lum_tail: self.all6_lum_tail.clone(),
+            prev_tail_frames: self.all6_prev_tail_frames.clone(),
+            batch_frames: &motion_batch_frames,
+            first_num: first_num_for_motion,
+            photometers: [
+                Arc::clone(&self.photometries[0].photometer),
+                Arc::clone(&self.photometries[1].photometer),
+            ],
+            width: self.frame.width,
+            height: self.frame.height,
+            tile_side: self.boxes.tile_side_for(),
+            cache: All6LumCache::with_pool(std::mem::take(&mut self.all6_lum_pool)),
+            motion_caches: Default::default(),
+        };
         let mut precomputed_all6: Vec<Vec<PrecomputedAll6Count>> = Vec::with_capacity(k);
         for f in 0..k {
             let fp = &plan.frames[f];
@@ -6751,25 +6909,13 @@ impl Analyzer {
                                         )
                                     }
                                 };
-                                if let Some(ref mut bal) = balanced {
+                                if reused.is_none()
+                                    && let Some(ref mut bal) = balanced
+                                {
                                     let det = &self.detections
                                         [super::stages::detection_for(&self.detections, di)];
-                                    let lum_src = All6LumSources {
-                                        pre_lum: &pre_lum,
-                                        prev_tail_frames: self.all6_prev_tail_frames.clone(),
-                                        batch_frames: &motion_batch_frames,
-                                        first_num: first_num_for_motion,
-                                        photometers: [
-                                            Arc::clone(&self.photometries[0].photometer),
-                                            Arc::clone(&self.photometries[1].photometer),
-                                        ],
-                                        width: self.frame.width,
-                                        height: self.frame.height,
-                                        cache: All6LumCache::default(),
-                                        motion_caches: Default::default(),
-                                    };
-                                    if let Some((cur, prev, before)) =
-                                        lum_src.triple(det.photometry, number, &self.bands)
+                                    if let Some(((cur, cur_b), (prev, prev_b), (before, _))) =
+                                        prep_lum_sources.triple(det.photometry, number, &self.bands)
                                     {
                                         let packed_src: &[Option<PackedBandBits>] =
                                             if di == plan.turns[0] {
@@ -6780,7 +6926,7 @@ impl Analyzer {
                                         let residual = crate::flash::balance::motion_residual(
                                             det.critical_difference.least_change_cd_m2,
                                         );
-                                        let shift_cache = lum_src.shift_cache(
+                                        let shift_cache = prep_lum_sources.shift_cache(
                                             det.photometry,
                                             number,
                                             residual,
@@ -6792,6 +6938,8 @@ impl Analyzer {
                                             before_previous: &before,
                                             residual,
                                             shift_cache: Some(&shift_cache),
+                                            cur_bounds: Some(&cur_b),
+                                            prev_bounds: Some(&prev_b),
                                         };
                                         bal.motion = if let Some(pi_ci) = raw_parent_ci {
                                             let child_stage = &self.countings[ci];
@@ -6854,22 +7002,8 @@ impl Analyzer {
                         let fp_place = plan.fail_place[bpos];
                         let det =
                             &self.detections[super::stages::detection_for(&self.detections, di)];
-                        let lum_src = All6LumSources {
-                            pre_lum: &pre_lum,
-                            prev_tail_frames: self.all6_prev_tail_frames.clone(),
-                            batch_frames: &motion_batch_frames,
-                            first_num: first_num_for_motion,
-                            photometers: [
-                                Arc::clone(&self.photometries[0].photometer),
-                                Arc::clone(&self.photometries[1].photometer),
-                            ],
-                            width: self.frame.width,
-                            height: self.frame.height,
-                            cache: All6LumCache::default(),
-                            motion_caches: Default::default(),
-                        };
-                        if let Some((cur, prev, before)) =
-                            lum_src.triple(det.photometry, number, &self.bands)
+                        if let Some(((cur, cur_b), (prev, prev_b), (before, _))) =
+                            prep_lum_sources.triple(det.photometry, number, &self.bands)
                         {
                             let packed_src: &[Option<PackedBandBits>] = if di == plan.turns[0] {
                                 wcag_packed_all_frames[f].as_slice()
@@ -6879,14 +7013,20 @@ impl Analyzer {
                             let residual = crate::flash::balance::motion_residual(
                                 det.critical_difference.least_change_cd_m2,
                             );
-                            let shift_cache =
-                                lum_src.shift_cache(det.photometry, number, residual, self.boxes);
+                            let shift_cache = prep_lum_sources.shift_cache(
+                                det.photometry,
+                                number,
+                                residual,
+                                self.boxes,
+                            );
                             let motion_ctx = crate::flash::balance::MotionContext {
                                 current: &cur,
                                 previous: &prev,
                                 before_previous: &before,
                                 residual,
                                 shift_cache: Some(&shift_cache),
+                                cur_bounds: Some(&cur_b),
+                                prev_bounds: Some(&prev_b),
                             };
                             bal.motion = if let Some(pi_ci) = raw_parent_ci {
                                 let child_stage = &self.countings[ci];
@@ -7019,6 +7159,11 @@ impl Analyzer {
             precomputed_all6.push(frame_pre);
         }
 
+        let All6LumSources {
+            cache: prep_lum_cache,
+            motion_caches: prep_motion_caches,
+            ..
+        } = prep_lum_sources;
         let has_fused_balance = fused_tasks.iter().any(|t| t.balance_di.is_some());
         let can_overlap_next = can_overlap_next && !has_fused_balance;
         let fused_snaps =
@@ -7098,6 +7243,8 @@ impl Analyzer {
             pre_older_band_red_after,
             pre_lum,
             motion_batch_frames,
+            lum_cache: prep_lum_cache,
+            motion_caches: prep_motion_caches,
         }
     }
 
@@ -7143,6 +7290,7 @@ impl Analyzer {
         let frames_committed = self.frames;
         let motion_lum_sources = All6LumSources {
             pre_lum: &prep.pre_lum,
+            prev_lum_tail: self.all6_lum_tail.clone(),
             prev_tail_frames: self.all6_prev_tail_frames.clone(),
             batch_frames: &prep.motion_batch_frames,
             first_num: prep.plan.frames[0].number,
@@ -7152,8 +7300,9 @@ impl Analyzer {
             ],
             width: self.frame.width,
             height: self.frame.height,
-            cache: All6LumCache::default(),
-            motion_caches: Default::default(),
+            tile_side: self.boxes.tile_side_for(),
+            cache: std::mem::take(&mut prep.lum_cache),
+            motion_caches: std::mem::take(&mut prep.motion_caches),
         };
         let wcag_motion_cfg: Option<(usize, u32)> = wcag_p1b_ci.and_then(|wci| {
             if let Detection::Luminance(di) = self.countings[wci].detection {
@@ -7687,11 +7836,13 @@ impl Analyzer {
                     {
                         let det =
                             &self.detections[super::stages::detection_for(&self.detections, di)];
-                        if let Some((cur, prev, before)) = motion_lum_sources.triple(
-                            det.photometry,
-                            task.target_frame,
-                            &self.bands,
-                        ) {
+                        if let Some(((cur, cur_b), (prev, prev_b), (before, _))) =
+                            motion_lum_sources.triple(
+                                det.photometry,
+                                task.target_frame,
+                                &self.bands,
+                            )
+                        {
                             let packed_src: &[Option<PackedBandBits>] = if di == fs.wcag_di {
                                 prep.wcag_packed_all_frames[task.f].as_slice()
                             } else {
@@ -7712,6 +7863,8 @@ impl Analyzer {
                                 before_previous: &before,
                                 residual,
                                 shift_cache: Some(&shift_cache),
+                                cur_bounds: Some(&cur_b),
+                                prev_bounds: Some(&prev_b),
                             };
                             b.motion = if let Some(pi_ci) = task.parent_ci {
                                 let child_stage = &self.countings[task.ci];
@@ -7758,6 +7911,9 @@ impl Analyzer {
                 }
             }
         }
+        let finished_lum_cache = motion_lum_sources.cache;
+        finished_lum_cache
+            .drain_into_tail_and_pool(&mut self.all6_lum_tail, &mut self.all6_lum_pool);
         let mut win_captures = Vec::new();
         let had_recycled = !recycled_planes.is_empty();
         if had_recycled {
@@ -8559,7 +8715,8 @@ fn run_wcag_stage_p1b(
                 };
                 if let Some(ref mut bal) = ev.balanced
                     && let Some((src, pi, residual)) = motion_lum
-                    && let Some((cur, prev, before)) = src.triple(pi, fp.number, bands)
+                    && let Some(((cur, cur_b), (prev, prev_b), (before, _))) =
+                        src.triple(pi, fp.number, bands)
                 {
                     let shift_cache = src.shift_cache(pi, fp.number, residual, boxes_val);
                     bal.motion = boxes_val.measure_motion_packed_at_frame(
@@ -8576,6 +8733,8 @@ fn run_wcag_stage_p1b(
                             before_previous: &before,
                             residual,
                             shift_cache: Some(&shift_cache),
+                            cur_bounds: Some(&cur_b),
+                            prev_bounds: Some(&prev_b),
                         },
                         bands,
                     );
@@ -8696,7 +8855,8 @@ fn run_wcag_stage_p1b(
                 };
                 if let Some(ref mut bal) = balanced
                     && let Some((src, pi, residual)) = motion_lum
-                    && let Some((cur, prev, before)) = src.triple(pi, fp.number, bands)
+                    && let Some(((cur, cur_b), (prev, prev_b), (before, _))) =
+                        src.triple(pi, fp.number, bands)
                 {
                     let shift_cache = src.shift_cache(pi, fp.number, residual, boxes_val);
                     bal.motion = boxes_val.measure_motion_packed_at_frame(
@@ -8713,6 +8873,8 @@ fn run_wcag_stage_p1b(
                             before_previous: &before,
                             residual,
                             shift_cache: Some(&shift_cache),
+                            cur_bounds: Some(&cur_b),
+                            prev_bounds: Some(&prev_b),
                         },
                         bands,
                     );
@@ -9414,7 +9576,8 @@ fn run_trace_stage_p1b(
                 };
                 if let Some(ref mut bal) = ev.balanced
                     && let Some((src, pi, residual)) = motion_lum
-                    && let Some((cur, prev, before)) = src.triple(pi, dec.number, bands)
+                    && let Some(((cur, cur_b), (prev, prev_b), (before, _))) =
+                        src.triple(pi, dec.number, bands)
                 {
                     let shift_cache = src.shift_cache(pi, dec.number, residual, boxes_val);
                     bal.motion = boxes_val.measure_motion_packed_at_frame(
@@ -9431,6 +9594,8 @@ fn run_trace_stage_p1b(
                             before_previous: &before,
                             residual,
                             shift_cache: Some(&shift_cache),
+                            cur_bounds: Some(&cur_b),
+                            prev_bounds: Some(&prev_b),
                         },
                         bands,
                     );
@@ -9482,7 +9647,8 @@ fn run_trace_stage_p1b(
                 };
                 if let Some(ref mut bal) = balanced
                     && let Some((src, pi, residual)) = motion_lum
-                    && let Some((cur, prev, before)) = src.triple(pi, dec.number, inner_bands)
+                    && let Some(((cur, cur_b), (prev, prev_b), (before, _))) =
+                        src.triple(pi, dec.number, inner_bands)
                 {
                     let shift_cache = src.shift_cache(pi, dec.number, residual, boxes_val);
                     bal.motion = boxes_val.measure_motion_packed_at_frame(
@@ -9499,6 +9665,8 @@ fn run_trace_stage_p1b(
                             before_previous: &before,
                             residual,
                             shift_cache: Some(&shift_cache),
+                            cur_bounds: Some(&cur_b),
+                            prev_bounds: Some(&prev_b),
                         },
                         inner_bands,
                     );
