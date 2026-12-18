@@ -8,7 +8,7 @@ the old record does not say why such a range counts as one the file does not hav
 
 ## Decision records of this change
 
-- Added docs/adr/0407-a-range-that-ends-after-the-file-checks-to-the-end.md: a `--to` after the
+- Added docs/adr/0409-a-range-that-ends-after-the-file-checks-to-the-end.md: a `--to` after the
   end checks to the end and every output states the end of the file, while a `--from` at or after
   the end still gives no verdict. It narrows
   [ADR 0154](../../../../docs/adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md).
