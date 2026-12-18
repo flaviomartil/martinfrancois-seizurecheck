@@ -47,11 +47,14 @@ the failure's transitions, the same count the balanced share divides by, not a s
 a pixel that changes in several frames contributes one transition per frame, so the reports say
 "transitions" wherever they print it.
 
-The measurement reads the luminance of the frames the detection kept, in the bands of 16 rows.
-Each tile of a quarter of a box compares a small set of shifts with the frame before, keeps the
-best one, and samples the picture five steps along and against it. A tile that repeats explains
-nothing. A transition of the flash area counts when its tile does not repeat and the shifted
-frame matches it within a quarter of the critical difference.
+The measurement reads the luminance of the failing frame and the two frames before it, running
+across the analysis threads. Each tile searches every whole-pixel shift up to its reach against
+the frame before, starting with the zero shift so stationary or uniform tiles explain nothing.
+A non-zero best shift within a quarter of the critical difference must also pass a backward
+check (the frame before that, moved by the same shift, matches the frame before within the same
+residual) and a repeat test (the picture does not repeat within five steps along or against the
+shift). A transition of the flash area counts as motion when its tile passes all three checks
+and the shifted pixel matches within that residual.
 
 The note names no interpretation of the rule set and does not rest on one: the reading is
 informational and no lenient reading is evaluated for it. No analysis version rises, because no

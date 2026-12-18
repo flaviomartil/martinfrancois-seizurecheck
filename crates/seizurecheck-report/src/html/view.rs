@@ -2,14 +2,13 @@
 //! comes from the caller stays a plain string here; the template escapes it.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
-use std::num::NonZeroU64;
+use std::num::{NonZeroU32, NonZeroU64};
 use std::sync::Arc;
 
 use askama::Template;
 
-use super::Still;
 use super::brief;
 use super::format;
 use super::palette::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER, Theme};
@@ -52,7 +51,12 @@ const MIN_BAR_WIDTH: f64 = 3.0;
 
 /// A still frame with its PNG ready to embed.
 pub(crate) struct EncodedStill<'report> {
-    pub(crate) still: &'report Still,
+    pub(crate) rule_set: &'report str,
+    pub(crate) failure: usize,
+    pub(crate) time: Time,
+    pub(crate) width: NonZeroU32,
+    pub(crate) height: NonZeroU32,
+    pub(crate) outline: Option<crate::model::Window>,
     pub(crate) data_uri: Arc<str>,
     pub(crate) source: Option<&'report crate::SourceSample>,
 }
@@ -241,6 +245,14 @@ fn presentation_note(presentation: &crate::model::PresentationReport) -> String 
 impl Page {
     pub(crate) fn new(report: &Report, stills: &[EncodedStill<'_>]) -> Self {
         let drawn = Drawn::of(report);
+        let mut stills_by_failure: HashMap<(&str, usize), Vec<&EncodedStill<'_>>> =
+            HashMap::with_capacity(stills.len());
+        for encoded in stills {
+            stills_by_failure
+                .entry((encoded.rule_set, encoded.failure))
+                .or_default()
+                .push(encoded);
+        }
         Self {
             title: format!("seizurecheck report: {}", report.input.name),
             presentation: report
@@ -276,7 +288,7 @@ impl Page {
             rule_sets: report
                 .rule_sets
                 .iter()
-                .map(|rule_set| rule_set_view(rule_set, drawn, stills))
+                .map(|rule_set| rule_set_view(rule_set, drawn, &stills_by_failure))
                 .collect(),
             about: about(report),
             light: LIGHT,
@@ -457,7 +469,7 @@ fn summary_row(rule_set: &RuleSetResult) -> SummaryRow {
                 first
                     .measurements
                     .iter()
-                    .map(measurement)
+                    .map(|measurement| measurement_against(measurement, Some(&first.limit)))
                     .collect::<Vec<_>>()
                     .join(", "),
                 failure_area(first),
@@ -559,6 +571,14 @@ pub(crate) const RECOMMENDATION: &str =
     "The clause is a recommendation; seizurecheck reports a pattern over its limits as a failure.";
 
 pub(crate) fn measurement(measurement: &Measurement) -> String {
+    measurement_against(measurement, None)
+}
+
+/// A measurement against its limit, and the limit the failure broke where the caller knows it.
+/// Under the strength or the duration limit of a relaxed tier the transitions count is the one
+/// above which the tier applies, which no count limit of its own caps, so it reads
+/// "(more than 6)": above 6 the tier applies, and the strength or the duration decides.
+fn measurement_against(measurement: &Measurement, broken: Option<&Limit>) -> String {
     let (measured, limit) = format::against(
         measurement.measured.value(),
         measurement.limit.value(),
@@ -570,10 +590,15 @@ pub(crate) fn measurement(measurement: &Measurement) -> String {
         measured
     };
     match measurement.quantity {
-        Quantity::TransitionsInOneSecond => format!(
-            "{measured} transitions in one second ({})",
-            format::limit(measurement.comparison, &limit)
-        ),
+        Quantity::TransitionsInOneSecond => {
+            let against = match broken {
+                Some(Limit::RelaxedStrength { .. } | Limit::RelaxedDuration { .. }) => {
+                    format::failing(measurement.comparison, &limit)
+                }
+                _ => format::limit(measurement.comparison, &limit),
+            };
+            format!("{measured} transitions in one second ({against})")
+        }
         Quantity::SceneChangesInOneSecond => format!(
             "{measured} scene changes in one second ({})",
             format::limit(measurement.comparison, &limit)
@@ -776,7 +801,7 @@ fn interpretation_count(rule_sets: &[RuleSetResult]) -> String {
 fn rule_set_view(
     rule_set: &RuleSetResult,
     drawn: Drawn,
-    stills: &[EncodedStill<'_>],
+    stills_by_failure: &HashMap<(&str, usize), Vec<&EncodedStill<'_>>>,
 ) -> RuleSetView {
     RuleSetView {
         anchor: anchor(rule_set),
@@ -789,7 +814,7 @@ fn rule_set_view(
             .failures
             .iter()
             .enumerate()
-            .map(|(index, failure)| failure_view(rule_set, index, failure, stills))
+            .map(|(index, failure)| failure_view(rule_set, index, failure, stills_by_failure))
             .collect(),
         warnings: rule_set.warnings.iter().map(warning_text).collect(),
         interpretations: rule_set
@@ -907,7 +932,7 @@ fn failure_view(
     rule_set: &RuleSetResult,
     index: usize,
     failure: &Failure,
-    stills: &[EncodedStill<'_>],
+    stills_by_failure: &HashMap<(&str, usize), Vec<&EncodedStill<'_>>>,
 ) -> FailureView {
     let titles: Vec<String> = failure
         .interpretations
@@ -931,18 +956,23 @@ fn failure_view(
         found_in: failure.found_in.map(found_in),
         recommendation: failure.recommendation_in_words(),
         limit: limit(failure),
-        measurements: failure.measurements.iter().map(measurement).collect(),
+        measurements: failure
+            .measurements
+            .iter()
+            .map(|measurement| measurement_against(measurement, Some(&failure.limit)))
+            .collect(),
         area: labelled_area(failure),
         found: failure.pattern_found_in_words(),
         lenient: lenient_readings(failure, &rule_set.interpretations),
         relies_on: relies_on(failure, &titles),
-        stills: stills
-            .iter()
-            .filter(|encoded| {
-                encoded.still.rule_set == rule_set.id && encoded.still.failure == index
+        stills: stills_by_failure
+            .get(&(rule_set.id.as_str(), index))
+            .map(|list| {
+                list.iter()
+                    .map(|encoded| still_view(encoded, failure))
+                    .collect()
             })
-            .map(|encoded| still_view(encoded, failure))
-            .collect(),
+            .unwrap_or_default(),
     }
 }
 
@@ -1125,8 +1155,7 @@ pub(crate) fn pattern_found(found: &PatternFound, pattern_area: &Area) -> Vec<St
 }
 
 fn still_view(encoded: &EncodedStill<'_>, failure: &Failure) -> StillView {
-    let still = encoded.still;
-    let outline = still.outline.map(|window| Rectangle {
+    let outline = encoded.outline.map(|window| Rectangle {
         x: window.x,
         y: window.y,
         width: window.width.get(),
@@ -1142,9 +1171,12 @@ fn still_view(encoded: &EncodedStill<'_>, failure: &Failure) -> StillView {
         }
     };
     let mut caption = if outline.is_some() {
-        format!("Frame at {}, {outlined} outlined", format::time(still.time))
+        format!(
+            "Frame at {}, {outlined} outlined",
+            format::time(encoded.time)
+        )
     } else {
-        format!("Frame at {}", format::time(still.time))
+        format!("Frame at {}", format::time(encoded.time))
     };
     if let Some(source) = encoded.source {
         use std::fmt::Write as _;
@@ -1157,8 +1189,8 @@ fn still_view(encoded: &EncodedStill<'_>, failure: &Failure) -> StillView {
     }
     StillView {
         data_uri: Arc::clone(&encoded.data_uri),
-        width: still.image.width.get(),
-        height: still.image.height.get(),
+        width: encoded.width.get(),
+        height: encoded.height.get(),
         outline,
         caption,
     }

@@ -52,6 +52,62 @@ struct Share {
     denominator: u64,
 }
 
+/// A whole-pixel shift `(dx, dy)` mapping `previous` onto `current`:
+/// `current(x, y)` is compared with `previous(x + dx, y + dy)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Shift {
+    dx: isize,
+    dy: isize,
+}
+
+/// One rectangular tile `[x0..x1) x [y0..y1)` of pixels in a frame.
+#[derive(Clone, Copy, Debug)]
+struct Tile {
+    x0: usize,
+    x1: usize,
+    y0: usize,
+    y1: usize,
+}
+
+/// The three consecutive luminance planes (`N`, `N - 1`, `N - 2`) and residual
+/// tolerance needed to measure how many transitions of a failing frame look
+/// like motion over non-repeating content.
+#[derive(Clone, Copy)]
+pub(crate) struct MotionContext<'a> {
+    pub(crate) current: &'a [u32],
+    pub(crate) previous: &'a [u32],
+    pub(crate) before_previous: &'a [u32],
+    pub(crate) residual: u32,
+}
+
+/// A quarter of the critical luminance difference, in photometry units
+/// (`1 / 65,536 cd/m2`), floored at `1`.
+pub(crate) fn motion_residual(least_change_cd_m2: u32) -> u32 {
+    let units =
+        u64::from(least_change_cd_m2) * u64::from(crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
+    u32::try_from((units / 4).max(1)).unwrap_or(u32::MAX)
+}
+
+/// Builds a [`MotionContext`] for `number` from `luminance` when frames
+/// `number`, `number - 1`, and `number - 2` are all retained.
+pub(crate) fn motion_context_from_history(
+    luminance: &History<u32>,
+    number: FrameNumber,
+    residual: u32,
+) -> Option<MotionContext<'_>> {
+    let prev_num = number.checked_sub(1)?;
+    let before_num = number.checked_sub(2)?;
+    let current = luminance.frame_slice(number)?;
+    let previous = luminance.frame_slice(prev_num)?;
+    let before_previous = luminance.frame_slice(before_num)?;
+    Some(MotionContext {
+        current,
+        previous,
+        before_previous,
+        residual,
+    })
+}
+
 /// How many of a failure's transitions are balanced.
 ///
 /// At each frame of the failure, the transitions counted are those of the
@@ -115,6 +171,8 @@ type OfBox = [u32; 2];
 pub(crate) struct Boxes {
     /// The width of the frames, in pixels.
     width: usize,
+    /// The height of the frames, in pixels.
+    height: usize,
     /// The side of a box, in pixels.
     side: usize,
     /// The boxes side by side in a frame, the last of them cut off by the
@@ -142,6 +200,7 @@ impl Boxes {
         let (width, height, side) = (in_pixels(width), in_pixels(height), in_pixels(side));
         Self {
             width,
+            height,
             side,
             columns: width.div_ceil(side),
             rows: height.div_ceil(side),
@@ -162,6 +221,49 @@ impl Boxes {
         summed.filter(|summed| summed.transitions >= pixels_of_a_box)
     }
 
+    pub(crate) fn side(self) -> usize {
+        self.side
+    }
+
+    pub(crate) fn columns(self) -> usize {
+        self.columns
+    }
+
+    pub(crate) fn rows(self) -> usize {
+        self.rows
+    }
+
+    #[expect(
+        clippy::unused_self,
+        reason = "method on Boxes matching the measure API"
+    )]
+    pub(crate) fn finalize(self, boxes: &[[u32; 2]]) -> Option<BalancedTransitions> {
+        let mut found = BalancedTransitions {
+            transitions: 0,
+            balanced: 0,
+            motion: 0,
+        };
+        for &[rising, falling] in boxes {
+            let of_box = u64::from(rising) + u64::from(falling);
+            found.transitions += of_box;
+            if BALANCE.is_balanced(rising, falling) {
+                found.balanced += of_box;
+            }
+        }
+        (found.transitions > 0).then_some(found)
+    }
+
+    /// Side of a block-matching tile in pixels: a quarter of a box, floored at 16
+    /// so small frames still hold enough structure per tile to reject false matches.
+    fn tile_side(self) -> usize {
+        (self.side / 4).max(16)
+    }
+
+    /// Maximum whole-pixel displacement searched in each axis.
+    fn motion_reach(self) -> isize {
+        isize::try_from((self.side / 8).max(8)).expect("motion reach fits in isize")
+    }
+
     /// How many of the transitions of one frame are balanced: `transitions`
     /// holds the admitted transitions of the frame and `over` says which
     /// pixels are in the flash area. `None` when no pixel of the flash area
@@ -171,9 +273,7 @@ impl Boxes {
         over: WithRuns<'_>,
         transitions: &[Option<Direction>],
         bands: &Bands,
-        luminance: &History<u32>,
-        number: FrameNumber,
-        residual: u32,
+        motion: Option<MotionContext<'_>>,
     ) -> Option<BalancedTransitions> {
         assert_eq!(
             bands.width(),
@@ -185,42 +285,614 @@ impl Boxes {
             .zip(bands.of(transitions))
             .enumerate()
             .collect();
-        let previous = luminance.since(number.saturating_sub(1)).next();
         let of_bands = bands.run(jobs, |(band, (over, transitions))| {
-            self.count(
-                Bands::first_row(band),
-                over,
-                transitions,
-                luminance.now(),
-                previous,
-                residual,
-            )
+            self.count(Bands::first_row(band), over, transitions)
         });
         // A box can lie in several bands, so the boxes of all bands are added
         // up before any is held against the limit. Counts add up the same
         // way in any order; the bands are combined in theirs.
         let mut boxes = vec![OfBox::default(); self.columns * self.rows];
-        let mut motion = 0;
-        for (first_box, of_band, of_band_motion) in of_bands {
+        for (first_box, of_band) in of_bands {
             for (of_box, of_band) in boxes[first_box..].iter_mut().zip(of_band) {
                 of_box[0] += of_band[0];
                 of_box[1] += of_band[1];
             }
-            motion += of_band_motion;
         }
-        let mut found = BalancedTransitions {
-            transitions: 0,
-            balanced: 0,
-            motion,
-        };
-        for [rising, falling] in boxes {
-            let of_box = u64::from(rising) + u64::from(falling);
-            found.transitions += of_box;
-            if BALANCE.is_balanced(rising, falling) {
-                found.balanced += of_box;
+        let mut found = self.finalize(&boxes)?;
+        if let Some(motion) = motion {
+            found.motion = self.measure_motion_dense(over, transitions, motion, bands);
+        }
+        Some(found)
+    }
+
+    /// Like [`Self::measure`], reading compact 2-bit per-band transition bitsets directly
+    /// so callers never need to unpack a dense `Option<Direction>` plane.
+    pub(crate) fn measure_packed(
+        self,
+        over: WithRuns<'_>,
+        packed: &[Option<super::admission::PackedBandBits>],
+        filtered: Option<&[Option<super::admission::PackedBandBits>]>,
+        bands: &Bands,
+        motion: Option<MotionContext<'_>>,
+    ) -> Option<BalancedTransitions> {
+        assert_eq!(
+            bands.width(),
+            self.width,
+            "bands of frames as wide as the boxes"
+        );
+        let words_per_row = self.width.div_ceil(64);
+        let aligned = self.width.is_multiple_of(64) && self.side.is_multiple_of(64);
+        let jobs: Vec<_> = over.bands(bands).enumerate().collect();
+        let of_bands = bands.run(jobs, |(band, over)| {
+            let first_row = Bands::first_row(band);
+            let first_box_row = first_row / self.side;
+            let src = filtered
+                .and_then(|fb| fb.get(band).and_then(Option::as_ref))
+                .or_else(|| packed.get(band).and_then(Option::as_ref));
+            let Some((rise_b, fall_b)) = src else {
+                return (first_box_row * self.columns, Vec::new());
+            };
+            if over.band_inactive() {
+                return (first_box_row * self.columns, Vec::new());
+            }
+            let rows = rise_b.len() / words_per_row;
+            let box_rows = (first_row + rows).div_ceil(self.side) - first_box_row;
+            let mut boxes = vec![OfBox::default(); self.columns * box_rows];
+            if aligned {
+                let blocks_per_row = self.width / 64;
+                let blocks_per_box = self.side / 64;
+                for row in 0..rows {
+                    let box_row = (first_row + row) / self.side - first_box_row;
+                    let of_row = &mut boxes[box_row * self.columns..][..self.columns];
+                    let w_base = row * words_per_row;
+                    let row_block_base = row * blocks_per_row;
+                    for bx in 0..blocks_per_row {
+                        let r_mask = rise_b[w_base + bx];
+                        let f_mask = fall_b[w_base + bx];
+                        if (r_mask | f_mask) == 0 {
+                            continue;
+                        }
+                        let active = over.block_active_mask_64(row_block_base + bx);
+                        if active == 0 {
+                            continue;
+                        }
+                        let of_box = &mut of_row[bx / blocks_per_box];
+                        of_box[0] += (r_mask & active).count_ones();
+                        of_box[1] += (f_mask & active).count_ones();
+                    }
+                }
+            } else {
+                for row in 0..rows {
+                    let box_row = (first_row + row) / self.side - first_box_row;
+                    let of_row = &mut boxes[box_row * self.columns..][..self.columns];
+                    let w_base = row * words_per_row;
+                    let p_base = row * self.width;
+                    for wi in 0..words_per_row {
+                        let mut rb = rise_b[w_base + wi];
+                        while rb != 0 {
+                            let b = rb.trailing_zeros() as usize;
+                            rb &= rb - 1;
+                            let col = (wi << 6) + b;
+                            if col < self.width && over.has(p_base + col) {
+                                of_row[col / self.side][0] += 1;
+                            }
+                        }
+                        let mut fb = fall_b[w_base + wi];
+                        while fb != 0 {
+                            let b = fb.trailing_zeros() as usize;
+                            fb &= fb - 1;
+                            let col = (wi << 6) + b;
+                            if col < self.width && over.has(p_base + col) {
+                                of_row[col / self.side][1] += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            (first_box_row * self.columns, boxes)
+        });
+        let mut boxes = vec![OfBox::default(); self.columns * self.rows];
+        for (first_box, of_band) in of_bands {
+            for (of_box, of_band) in boxes[first_box..].iter_mut().zip(of_band) {
+                of_box[0] += of_band[0];
+                of_box[1] += of_band[1];
             }
         }
-        (found.transitions > 0).then_some(found)
+        let mut found = self.finalize(&boxes)?;
+        if let Some(motion) = motion {
+            found.motion = self.measure_motion_packed(over, packed, filtered, motion, bands);
+        }
+        Some(found)
+    }
+
+    /// Like [`Self::measure_packed`], evaluating active pixels at historical frame
+    /// `target_frame <= now` directly from `counter`'s 41-frame `(heads, spill)` arrays.
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "box geometry, historical counter snapshot, packed bitsets, and thread pool"
+    )]
+    pub(crate) fn measure_packed_at_frame(
+        self,
+        counter: &super::counting::Counter,
+        parent: Option<(&super::counting::Counter, &[Vec<u64>])>,
+        place: usize,
+        target_frame: super::clock::FrameNumber,
+        target_wf: super::clock::FrameNumber,
+        packed: &[Option<super::admission::PackedBandBits>],
+        filtered: Option<&[Option<super::admission::PackedBandBits>]>,
+        bands: &Bands,
+    ) -> Option<BalancedTransitions> {
+        let words_per_row = self.width.div_ceil(64);
+        let aligned = self.width.is_multiple_of(64) && self.side.is_multiple_of(64);
+        let num_bands = packed.len();
+        let jobs: Vec<usize> = (0..num_bands).collect();
+        let of_bands = bands.run(jobs, |band| {
+            let first_row = Bands::first_row(band);
+            let first_box_row = first_row / self.side;
+            let src = filtered
+                .and_then(|fb| fb.get(band).and_then(Option::as_ref))
+                .or_else(|| packed.get(band).and_then(Option::as_ref));
+            let Some((rise_b, fall_b)) = src else {
+                return (first_box_row * self.columns, Vec::new());
+            };
+            let self_ok = counter.band_newest_at(band, place) >= target_wf;
+            let parent_ok = parent.is_some_and(|(p, _)| p.band_newest_at(band, place) >= target_wf);
+            if !self_ok && !parent_ok {
+                return (first_box_row * self.columns, Vec::new());
+            }
+            let rows = rise_b.len() / words_per_row;
+            let box_rows = (first_row + rows).div_ceil(self.side) - first_box_row;
+            let mut boxes = vec![OfBox::default(); self.columns * box_rows];
+            let delta_plans = counter.build_band_delta_plans(parent, band, target_frame, target_wf);
+            if aligned {
+                let blocks_per_row = self.width / 64;
+                let blocks_per_box = self.side / 64;
+                for row in 0..rows {
+                    let box_row = (first_row + row) / self.side - first_box_row;
+                    let of_row = &mut boxes[box_row * self.columns..][..self.columns];
+                    let w_base = row * words_per_row;
+                    let row_block_base = row * blocks_per_row;
+                    for bx in 0..blocks_per_row {
+                        let r_mask = rise_b[w_base + bx];
+                        let f_mask = fall_b[w_base + bx];
+                        let cand = r_mask | f_mask;
+                        if cand == 0 {
+                            continue;
+                        }
+                        let active = counter.block_active_mask_at_frame_64_with_plan(
+                            parent,
+                            band,
+                            row_block_base + bx,
+                            place,
+                            target_frame,
+                            target_wf,
+                            cand,
+                            &delta_plans,
+                        );
+                        if active == 0 {
+                            continue;
+                        }
+                        let of_box = &mut of_row[bx / blocks_per_box];
+                        of_box[0] += (r_mask & active).count_ones();
+                        of_box[1] += (f_mask & active).count_ones();
+                    }
+                }
+            } else if self.width.is_multiple_of(64) {
+                let blocks_per_row = self.width / 64;
+                for row in 0..rows {
+                    let y = first_row + row;
+                    let box_row = y / self.side - first_box_row;
+                    let of_row = &mut boxes[box_row * self.columns..][..self.columns];
+                    let w_base = row * words_per_row;
+                    let row_block_base = row * blocks_per_row;
+                    for wi in 0..words_per_row {
+                        let r_mask = rise_b[w_base + wi];
+                        let f_mask = fall_b[w_base + wi];
+                        let cand = r_mask | f_mask;
+                        if cand == 0 {
+                            continue;
+                        }
+                        let active = counter.block_active_mask_at_frame_64_with_plan(
+                            parent,
+                            band,
+                            row_block_base + wi,
+                            place,
+                            target_frame,
+                            target_wf,
+                            cand,
+                            &delta_plans,
+                        );
+                        if active == 0 {
+                            continue;
+                        }
+                        let mut rb = r_mask & active;
+                        let base_col = wi << 6;
+                        while rb != 0 {
+                            let b = rb.trailing_zeros() as usize;
+                            rb &= rb - 1;
+                            of_row[(base_col + b) / self.side][0] += 1;
+                        }
+                        let mut fb = f_mask & active;
+                        while fb != 0 {
+                            let b = fb.trailing_zeros() as usize;
+                            fb &= fb - 1;
+                            of_row[(base_col + b) / self.side][1] += 1;
+                        }
+                    }
+                }
+            } else {
+                let has = counter.has_runs_at_frame(
+                    place + 1,
+                    target_frame,
+                    target_wf,
+                    super::counting::RunReadings::default(),
+                );
+                for row in 0..rows {
+                    let y = first_row + row;
+                    let box_row = y / self.side - first_box_row;
+                    let of_row = &mut boxes[box_row * self.columns..][..self.columns];
+                    let w_base = row * words_per_row;
+                    for wi in 0..words_per_row {
+                        let mut rb = rise_b[w_base + wi];
+                        while rb != 0 {
+                            let b = rb.trailing_zeros() as usize;
+                            rb &= rb - 1;
+                            let col = (wi << 6) + b;
+                            if col < self.width && has(col, y) {
+                                of_row[col / self.side][0] += 1;
+                            }
+                        }
+                        let mut fb = fall_b[w_base + wi];
+                        while fb != 0 {
+                            let b = fb.trailing_zeros() as usize;
+                            fb &= fb - 1;
+                            let col = (wi << 6) + b;
+                            if col < self.width && has(col, y) {
+                                of_row[col / self.side][1] += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            (first_box_row * self.columns, boxes)
+        });
+        let mut boxes = vec![OfBox::default(); self.columns * self.rows];
+        for (first_box, of_band) in of_bands {
+            for (of_box, of_band) in boxes[first_box..].iter_mut().zip(of_band) {
+                of_box[0] += of_band[0];
+                of_box[1] += of_band[1];
+            }
+        }
+        self.finalize(&boxes)
+    }
+
+    /// Counts how many active transitions at historical frame `target_frame <= now`
+    /// look like motion over non-repeating content, running in parallel on `bands`.
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "historical counter snapshot, packed transitions, luminance context, and thread pool"
+    )]
+    pub(crate) fn measure_motion_packed_at_frame(
+        self,
+        counter: &super::counting::Counter,
+        parent: Option<(&super::counting::Counter, &[Vec<u64>])>,
+        place: usize,
+        target_frame: super::clock::FrameNumber,
+        target_wf: super::clock::FrameNumber,
+        packed: &[Option<super::admission::PackedBandBits>],
+        filtered: Option<&[Option<super::admission::PackedBandBits>]>,
+        motion: MotionContext<'_>,
+        bands: &Bands,
+    ) -> u64 {
+        let words_per_row = self.width.div_ceil(64);
+        let width_aligned = self.width.is_multiple_of(64);
+        let blocks_per_row = self.width / 64;
+        let band_rows = crate::bands::BAND_ROWS;
+        let num_bands = packed.len();
+        let active_bands: Vec<bool> = (0..num_bands)
+            .map(|band| {
+                let src = filtered
+                    .and_then(|fb| fb.get(band).and_then(Option::as_ref))
+                    .or_else(|| packed.get(band).and_then(Option::as_ref));
+                src.is_some()
+                    && (counter.band_newest_at(band, place) >= target_wf
+                        || parent.is_some_and(|(p, _)| p.band_newest_at(band, place) >= target_wf))
+            })
+            .collect();
+        let band_plans: Vec<_> = (0..num_bands)
+            .map(|band| {
+                (width_aligned && active_bands[band])
+                    .then(|| counter.build_band_delta_plans(parent, band, target_frame, target_wf))
+            })
+            .collect();
+
+        self.measure_motion(motion, bands, |tile, active_out| {
+            let first_band = tile.y0 / band_rows;
+            let last_band = (tile.y1 - 1) / band_rows;
+            for (band, delta_plan_opt) in band_plans
+                .iter()
+                .enumerate()
+                .take(last_band + 1)
+                .skip(first_band)
+            {
+                if !active_bands.get(band).copied().unwrap_or(false) {
+                    continue;
+                }
+                let src = filtered
+                    .and_then(|fb| fb.get(band).and_then(Option::as_ref))
+                    .or_else(|| packed.get(band).and_then(Option::as_ref));
+                let Some((rise_b, fall_b)) = src else {
+                    continue;
+                };
+                let band_y0 = Bands::first_row(band);
+                let y_start = tile.y0.max(band_y0);
+                let y_end = tile.y1.min(band_y0 + rise_b.len() / words_per_row);
+                let w0 = tile.x0 / 64;
+                let w1 = (tile.x1 - 1) / 64;
+                if width_aligned {
+                    let delta_plans = delta_plan_opt.as_ref().expect("built for active band");
+                    for y in y_start..y_end {
+                        let local_row = y - band_y0;
+                        let w_base = local_row * words_per_row;
+                        let row_block_base = local_row * blocks_per_row;
+                        for wi in w0..=w1 {
+                            let cand = rise_b[w_base + wi] | fall_b[w_base + wi];
+                            if cand == 0 {
+                                continue;
+                            }
+                            let mut active = counter.block_active_mask_at_frame_64_with_plan(
+                                parent,
+                                band,
+                                row_block_base + wi,
+                                place,
+                                target_frame,
+                                target_wf,
+                                cand,
+                                delta_plans,
+                            );
+                            let base_col = wi << 6;
+                            while active != 0 {
+                                let b = active.trailing_zeros() as usize;
+                                active &= active - 1;
+                                let col = base_col + b;
+                                if col >= tile.x0 && col < tile.x1 {
+                                    active_out.push((col, y));
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let has = counter.has_runs_at_frame(
+                        place + 1,
+                        target_frame,
+                        target_wf,
+                        super::counting::RunReadings::default(),
+                    );
+                    for y in y_start..y_end {
+                        let local_row = y - band_y0;
+                        let w_base = local_row * words_per_row;
+                        for wi in w0..=w1 {
+                            let mut cand = rise_b[w_base + wi] | fall_b[w_base + wi];
+                            let base_col = wi << 6;
+                            while cand != 0 {
+                                let b = cand.trailing_zeros() as usize;
+                                cand &= cand - 1;
+                                let col = base_col + b;
+                                if col >= tile.x0 && col < tile.x1 && has(col, y) {
+                                    active_out.push((col, y));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    fn measure_motion_dense(
+        self,
+        over: WithRuns<'_>,
+        transitions: &[Option<Direction>],
+        motion: MotionContext<'_>,
+        bands: &Bands,
+    ) -> u64 {
+        let over_bands: Vec<WithRuns<'_>> = over.bands(bands).collect();
+        let band_rows = crate::bands::BAND_ROWS;
+        self.measure_motion(motion, bands, |tile, active_out| {
+            let first_band = tile.y0 / band_rows;
+            let last_band = (tile.y1 - 1) / band_rows;
+            for (band, &over_b) in over_bands
+                .iter()
+                .enumerate()
+                .take(last_band + 1)
+                .skip(first_band)
+            {
+                if over_b.band_inactive() {
+                    continue;
+                }
+                let band_y0 = Bands::first_row(band);
+                let y_start = tile.y0.max(band_y0);
+                let y_end = tile.y1.min((band_y0 + band_rows).min(self.height));
+                for y in y_start..y_end {
+                    let local_row = y - band_y0;
+                    let p_base = local_row * self.width;
+                    let tr_row = &transitions[y * self.width..][..self.width];
+                    for (x, tr) in tr_row.iter().enumerate().take(tile.x1).skip(tile.x0) {
+                        if tr.is_some() && over_b.has(p_base + x) {
+                            active_out.push((x, y));
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    fn measure_motion_packed(
+        self,
+        over: WithRuns<'_>,
+        packed: &[Option<super::admission::PackedBandBits>],
+        filtered: Option<&[Option<super::admission::PackedBandBits>]>,
+        motion: MotionContext<'_>,
+        bands: &Bands,
+    ) -> u64 {
+        let over_bands: Vec<WithRuns<'_>> = over.bands(bands).collect();
+        let words_per_row = self.width.div_ceil(64);
+        let width_aligned = self.width.is_multiple_of(64);
+        let blocks_per_row = self.width / 64;
+        let band_rows = crate::bands::BAND_ROWS;
+        self.measure_motion(motion, bands, |tile, active_out| {
+            let first_band = tile.y0 / band_rows;
+            let last_band = (tile.y1 - 1) / band_rows;
+            for (band, &over_b) in over_bands
+                .iter()
+                .enumerate()
+                .take(last_band + 1)
+                .skip(first_band)
+            {
+                if over_b.band_inactive() {
+                    continue;
+                }
+                let src = filtered
+                    .and_then(|fb| fb.get(band).and_then(Option::as_ref))
+                    .or_else(|| packed.get(band).and_then(Option::as_ref));
+                let Some((rise_b, fall_b)) = src else {
+                    continue;
+                };
+                let band_y0 = Bands::first_row(band);
+                let y_start = tile.y0.max(band_y0);
+                let y_end = tile.y1.min(band_y0 + rise_b.len() / words_per_row);
+                let w0 = tile.x0 / 64;
+                let w1 = (tile.x1 - 1) / 64;
+                for y in y_start..y_end {
+                    let local_row = y - band_y0;
+                    let w_base = local_row * words_per_row;
+                    let p_base = local_row * self.width;
+                    let row_block_base = local_row * blocks_per_row;
+                    for wi in w0..=w1 {
+                        let cand = rise_b[w_base + wi] | fall_b[w_base + wi];
+                        if cand == 0 {
+                            continue;
+                        }
+                        let base_col = wi << 6;
+                        if width_aligned {
+                            let mut active =
+                                cand & over_b.block_active_mask_64(row_block_base + wi);
+                            while active != 0 {
+                                let b = active.trailing_zeros() as usize;
+                                active &= active - 1;
+                                let col = base_col + b;
+                                if col >= tile.x0 && col < tile.x1 {
+                                    active_out.push((col, y));
+                                }
+                            }
+                        } else {
+                            let mut bits = cand;
+                            while bits != 0 {
+                                let b = bits.trailing_zeros() as usize;
+                                bits &= bits - 1;
+                                let col = base_col + b;
+                                if col >= tile.x0 && col < tile.x1 && over_b.has(p_base + col) {
+                                    active_out.push((col, y));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    /// Runs whole-pixel block matching, the backward check against `N - 2`,
+    /// and the 5-step repeat test across tile rows in parallel on `bands`.
+    fn measure_motion(
+        self,
+        motion: MotionContext<'_>,
+        bands: &Bands,
+        tile_active: impl Fn(Tile, &mut Vec<(usize, usize)>) + Sync,
+    ) -> u64 {
+        let width = self.width;
+        let height = self.height;
+        let pixels = width * height;
+        if motion.current.len() < pixels
+            || motion.previous.len() < pixels
+            || motion.before_previous.len() < pixels
+        {
+            return 0;
+        }
+        let tile_side = self.tile_side();
+        let reach = self.motion_reach();
+        let residual = u64::from(motion.residual);
+        let tile_rows = height.div_ceil(tile_side);
+        let jobs: Vec<usize> = (0..tile_rows).collect();
+        let per_row = bands.run(jobs, |ty| {
+            let y0 = ty * tile_side;
+            let y1 = (y0 + tile_side).min(height);
+            let mut active = Vec::new();
+            let mut explained = 0_u64;
+            for x0 in (0..width).step_by(tile_side) {
+                let x1 = (x0 + tile_side).min(width);
+                let tile = Tile { x0, x1, y0, y1 };
+                active.clear();
+                tile_active(tile, &mut active);
+                if active.is_empty() {
+                    continue;
+                }
+                let Some((shift, _mean)) = best_shift(
+                    motion.current,
+                    motion.previous,
+                    width,
+                    height,
+                    tile,
+                    reach,
+                    residual,
+                ) else {
+                    continue;
+                };
+                if shift.dx == 0 && shift.dy == 0 {
+                    continue;
+                }
+                // Backward check: the frame before `previous`, moved by the same shift,
+                // must match `previous` within the residual.
+                if mean_difference_bounded(
+                    motion.previous,
+                    motion.before_previous,
+                    width,
+                    height,
+                    tile,
+                    shift,
+                    residual,
+                )
+                .is_none()
+                {
+                    continue;
+                }
+                // Repeat test: content that repeats within 5 steps along or against
+                // the shift is counted as flashing, not non-repeating motion.
+                if repeats_along_shift(motion.current, width, height, tile, shift, residual) {
+                    continue;
+                }
+                for &(x, y) in &active {
+                    let Some(other_x) = x.checked_add_signed(shift.dx) else {
+                        continue;
+                    };
+                    let Some(other_y) = y.checked_add_signed(shift.dy) else {
+                        continue;
+                    };
+                    if other_x < width
+                        && other_y < height
+                        && motion.current[y * width + x]
+                            .abs_diff(motion.previous[other_y * width + other_x])
+                            <= motion.residual
+                    {
+                        explained += 1;
+                    }
+                }
+            }
+            explained
+        });
+        per_row.into_iter().sum()
     }
 
     /// The transitions of the flash area in each box that the rows of one
@@ -232,14 +904,48 @@ impl Boxes {
         first_row: usize,
         over: WithRuns<'_>,
         transitions: &[Option<Direction>],
-        current: &[u32],
-        previous: Option<&[u32]>,
-        residual: u32,
-    ) -> (usize, Vec<OfBox>, u64) {
+    ) -> (usize, Vec<OfBox>) {
         let first_box_row = first_row / self.side;
+        if over.band_inactive() {
+            return (first_box_row * self.columns, Vec::new());
+        }
         let rows = transitions.len() / self.width;
         let box_rows = (first_row + rows).div_ceil(self.side) - first_box_row;
         let mut boxes = vec![OfBox::default(); self.columns * box_rows];
+        if self.width.is_multiple_of(64) && self.side.is_multiple_of(64) {
+            let blocks_per_row = self.width / 64;
+            let blocks_per_box = self.side / 64;
+            for (row, tr_row) in transitions.chunks_exact(self.width).enumerate() {
+                let box_row = (first_row + row) / self.side - first_box_row;
+                let of_row = &mut boxes[box_row * self.columns..][..self.columns];
+                let row_block_base = row * blocks_per_row;
+                for (bx, tr64) in tr_row.as_chunks::<64>().0.iter().enumerate() {
+                    let mut r_flags = [0_u8; 64];
+                    let mut f_flags = [0_u8; 64];
+                    let mut any = 0_u8;
+                    for k in 0..64 {
+                        let r = u8::from(tr64[k] == Some(Direction::Rising));
+                        let f = u8::from(tr64[k] == Some(Direction::Falling));
+                        r_flags[k] = r;
+                        f_flags[k] = f;
+                        any |= r | f;
+                    }
+                    if any == 0 {
+                        continue;
+                    }
+                    let active = over.block_active_mask_64(row_block_base + bx);
+                    if active == 0 {
+                        continue;
+                    }
+                    let r_mask = super::detection::pack_flags_64(&r_flags, 64);
+                    let f_mask = super::detection::pack_flags_64(&f_flags, 64);
+                    let of_box = &mut of_row[bx / blocks_per_box];
+                    of_box[0] += (r_mask & active).count_ones();
+                    of_box[1] += (f_mask & active).count_ones();
+                }
+            }
+            return (first_box_row * self.columns, boxes);
+        }
         let rows = over
             .every(self.width)
             .zip(transitions.chunks_exact(self.width));
@@ -259,172 +965,152 @@ impl Boxes {
                 }
             }
         }
-        let motion = previous.map_or(0, |previous| {
-            self.motion(
-                first_row,
-                transitions.len() / self.width,
-                over,
-                transitions,
-                current,
-                previous,
-                residual,
-            )
-        });
-        (first_box_row * self.columns, boxes, motion)
+        (first_box_row * self.columns, boxes)
+    }
+}
+
+/// Whether `tile` in `current` repeats within five steps along or against `shift`.
+fn repeats_along_shift(
+    current: &[u32],
+    width: usize,
+    height: usize,
+    tile: Tile,
+    shift: Shift,
+    residual: u64,
+) -> bool {
+    (1..=5_isize).any(|step| {
+        let forward = Shift {
+            dx: shift.dx * step,
+            dy: shift.dy * step,
+        };
+        let backward = Shift {
+            dx: -shift.dx * step,
+            dy: -shift.dy * step,
+        };
+        mean_difference_bounded(current, current, width, height, tile, forward, residual).is_some()
+            || mean_difference_bounded(current, current, width, height, tile, backward, residual)
+                .is_some()
+    })
+}
+
+/// Mean absolute difference between `a(x, y)` and `b(x + shift.dx, y + shift.dy)` over
+/// `tile`, returning `None` when fewer than half of `tile`'s pixels stay inside the frame
+/// or when the mean would exceed `max_mean`.
+fn mean_difference_bounded(
+    a: &[u32],
+    b: &[u32],
+    width: usize,
+    height: usize,
+    tile: Tile,
+    shift: Shift,
+    max_mean: u64,
+) -> Option<u64> {
+    let tile_w = tile.x1 - tile.x0;
+    let tile_h = tile.y1 - tile.y0;
+    let ox0 = if shift.dx < 0 {
+        tile.x0.max(shift.dx.unsigned_abs())
+    } else {
+        tile.x0
+    };
+    let ox1 = if shift.dx > 0 {
+        tile.x1.min(width.saturating_sub(shift.dx.unsigned_abs()))
+    } else {
+        tile.x1
+    };
+    let oy0 = if shift.dy < 0 {
+        tile.y0.max(shift.dy.unsigned_abs())
+    } else {
+        tile.y0
+    };
+    let oy1 = if shift.dy > 0 {
+        tile.y1.min(height.saturating_sub(shift.dy.unsigned_abs()))
+    } else {
+        tile.y1
+    };
+    if ox0 >= ox1 || oy0 >= oy1 {
+        return None;
+    }
+    let span_w = ox1 - ox0;
+    let count = span_w * (oy1 - oy0);
+    if count * 2 < tile_w * tile_h {
+        return None;
+    }
+    let count_u64 = u64::try_from(count).expect("tile pixel count fits in u64");
+    let max_sum = max_mean
+        .saturating_mul(count_u64)
+        .saturating_add(count_u64 - 1);
+    let bx0 = ox0.checked_add_signed(shift.dx)?;
+    let mut sum = 0_u64;
+    for y in oy0..oy1 {
+        let by = y.checked_add_signed(shift.dy)?;
+        let a_row = &a[y * width + ox0..y * width + ox1];
+        let b_row = &b[by * width + bx0..by * width + bx0 + span_w];
+        for (&pa, &pb) in a_row.iter().zip(b_row) {
+            sum += u64::from(pa.abs_diff(pb));
+        }
+        if sum > max_sum {
+            return None;
+        }
+    }
+    Some(sum / count_u64)
+}
+
+/// The whole-pixel shift, at most `reach` pixels each way, that best maps `previous` onto
+/// `current` over `tile` within `residual`, checking `(0, 0)` first and expanding outward
+/// by Chebyshev radius so stationary tiles stop immediately and ties pick the smallest shift.
+fn best_shift(
+    current: &[u32],
+    previous: &[u32],
+    width: usize,
+    height: usize,
+    tile: Tile,
+    reach: isize,
+    residual: u64,
+) -> Option<(Shift, u64)> {
+    let mut best: Option<(Shift, u64)> = None;
+    let mut limit = residual;
+
+    let zero = Shift { dx: 0, dy: 0 };
+    if let Some(mean) = mean_difference_bounded(current, previous, width, height, tile, zero, limit)
+    {
+        best = Some((zero, mean));
+        if mean == 0 {
+            return best;
+        }
+        limit = mean - 1;
     }
 
-    /// How many transitions of the flash area in this band a shift of the
-    /// frame before explains, over content that does not repeat within five
-    /// steps along the shift.
-    ///
-    /// Each tile of the band is matched against the frame before at a small
-    /// set of shifts. The best shift must leave a mean difference within
-    /// `residual`. The tile repeats when the picture five steps or fewer
-    /// along or against the shift matches it within the same difference, and
-    /// a repeating tile explains nothing. This is the sixth attempt of issue
-    /// 37 without its vetoes; it informs a reader and decides no verdict.
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "one band's picture, its flash area, transitions and the shift tolerance, matched at each shift"
-    )]
-    fn motion(
-        self,
-        first_row: usize,
-        rows: usize,
-        over: WithRuns<'_>,
-        transitions: &[Option<Direction>],
-        current: &[u32],
-        previous: &[u32],
-        residual: u32,
-    ) -> u64 {
-        let width = self.width;
-        let over_rows: Vec<WithRuns<'_>> = over.every(width).collect();
-        let tile = (self.side / 4).max(4);
-        let step = (tile / 2).max(1);
-        let shifts: Vec<(isize, isize)> = {
-            let s = isize::try_from(step).expect("a shift fits");
-            let mut shifts = vec![
-                (s, 0),
-                (-s, 0),
-                (0, s),
-                (0, -s),
-                (2 * s, 0),
-                (-2 * s, 0),
-                (0, 2 * s),
-                (0, -2 * s),
-                (s, s),
-                (-s, s),
-                (s, -s),
-                (-s, -s),
-            ];
-            shifts.dedup();
-            shifts
-        };
-        let mut explained = 0;
-        for x0 in (0..width).step_by(tile) {
-            let x1 = (x0 + tile).min(width);
-            let mut best: Option<((isize, isize), u64)> = None;
-            for &(dx, dy) in &shifts {
-                let (mut sum, mut count) = (0u64, 0u64);
-                for row in 0..rows {
-                    let y = first_row + row;
-                    let Some(other) = y.checked_add_signed(dy) else {
-                        continue;
-                    };
-                    if other >= current.len() / width {
-                        continue;
+    for radius in 1..=reach {
+        for dx in -radius..=radius {
+            for dy in [-radius, radius] {
+                let shift = Shift { dx, dy };
+                if let Some(mean) =
+                    mean_difference_bounded(current, previous, width, height, tile, shift, limit)
+                {
+                    best = Some((shift, mean));
+                    if mean == 0 {
+                        return best;
                     }
-                    for x in x0..x1 {
-                        let Some(other_x) = x.checked_add_signed(dx) else {
-                            continue;
-                        };
-                        if other_x >= width {
-                            continue;
-                        }
-                        let (here, there) = (y * width + x, other * width + other_x);
-                        if here >= current.len() || there >= previous.len() {
-                            continue;
-                        }
-                        sum += u64::from(current[here].abs_diff(previous[there]));
-                        count += 1;
-                    }
-                }
-                if count < u64::try_from((x1 - x0) * rows / 2).unwrap_or(0) {
-                    continue;
-                }
-                let mean = sum / count.max(1);
-                if best.is_none_or(|(_, best_mean)| mean < best_mean) {
-                    best = Some(((dx, dy), mean));
-                }
-            }
-            let Some(((dx, dy), mean)) = best else {
-                continue;
-            };
-            if mean > u64::from(residual) {
-                continue;
-            }
-            let sample = |ox: isize, oy: isize| {
-                let (mut sum, mut count) = (0u64, 0u64);
-                for row in (0..rows).step_by(4) {
-                    let y = first_row + row;
-                    let Some(other) = y.checked_add_signed(oy) else {
-                        continue;
-                    };
-                    if other >= current.len() / width {
-                        continue;
-                    }
-                    for x in (x0..x1).step_by(4) {
-                        let Some(other_x) = x.checked_add_signed(ox) else {
-                            continue;
-                        };
-                        if other_x >= width {
-                            continue;
-                        }
-                        let (here, there) = (y * width + x, other * width + other_x);
-                        if here >= current.len() || there >= current.len() {
-                            continue;
-                        }
-                        sum += u64::from(current[here].abs_diff(current[there]));
-                        count += 1;
-                    }
-                }
-                (count >= 4).then(|| sum / count.max(1))
-            };
-            let repeats = (1..=5isize).any(|k| {
-                [sample(dx * k, dy * k), sample(-dx * k, -dy * k)]
-                    .into_iter()
-                    .flatten()
-                    .any(|mean| mean <= u64::from(residual))
-            });
-            if repeats {
-                continue;
-            }
-            for row in 0..rows {
-                let y = first_row + row;
-                let Some(other) = y.checked_add_signed(dy) else {
-                    continue;
-                };
-                for x in x0..x1 {
-                    let Some(other_x) = x.checked_add_signed(dx) else {
-                        continue;
-                    };
-                    let here = y * width + x;
-                    let there = other * width + other_x;
-                    if transitions[row * width + x].is_none() || !over_rows[row].has(x) {
-                        continue;
-                    }
-                    if here < current.len()
-                        && there < previous.len()
-                        && u64::from(current[here].abs_diff(previous[there])) <= u64::from(residual)
-                    {
-                        explained += 1;
-                    }
+                    limit = mean - 1;
                 }
             }
         }
-        explained
+        for dy in (-(radius - 1))..radius {
+            for dx in [-radius, radius] {
+                let shift = Shift { dx, dy };
+                if let Some(mean) =
+                    mean_difference_bounded(current, previous, width, height, tile, shift, limit)
+                {
+                    best = Some((shift, mean));
+                    if mean == 0 {
+                        return best;
+                    }
+                    limit = mean - 1;
+                }
+            }
+        }
     }
+    best
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ reader could not recover from the code alone.
 
 ## Decision records of this change
 
-- Added docs/adr/0400-a-failure-says-what-share-looks-like-motion-over-non-repeating-content.md: a failure says what share of its transitions looks like motion over non-repeating content, beside its balanced transitions, and changes no verdict
+- Added docs/adr/0408-a-failure-says-what-share-looks-like-motion-over-non-repeating-content.md: a failure says what share of its transitions looks like motion over non-repeating content, beside its balanced transitions, and changes no verdict
 
 ## Records in force that this change relies on
 

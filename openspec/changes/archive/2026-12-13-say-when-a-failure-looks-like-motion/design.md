@@ -29,9 +29,10 @@ inform a reader and may not decide a verdict
 ## Decisions
 
 The motion share sits beside the balanced transitions and is counted in the same per-frame
-measurement: each tile compares a small set of shifts with the frame before, keeps the best one
-within a quarter of the critical difference, and explains nothing when the picture repeats
-within five steps along that shift. [ADR 0400](../../../../docs/adr/0400-a-failure-says-what-share-looks-like-motion-over-non-repeating-content.md)
+measurement: each tile searches every whole-pixel shift up to its reach against the frame before, keeps a
+non-zero best shift within a quarter of the critical difference only when the frame before
+that matches under the same shift (backward check), and explains nothing when the picture
+repeats within five steps along or against that shift. [ADR 0408](../../../../docs/adr/0408-a-failure-says-what-share-looks-like-motion-over-non-repeating-content.md)
 records why this place was chosen over a top-level field and over a new interpretation.
 
 ## Risks / Trade-offs
