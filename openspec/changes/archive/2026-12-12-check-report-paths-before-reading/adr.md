@@ -8,7 +8,7 @@ missing directories, and it settles that no message names the side file.
 
 ## Decision records of this change
 
-- Added docs/adr/0409-a-report-path-is-checked-before-the-file-is-read.md: a report path is
+- Added docs/adr/0413-a-report-path-is-checked-before-the-file-is-read.md: a report path is
   checked by creating its side file before the file to check is read, and the message names
   the report, not the side file.
 
