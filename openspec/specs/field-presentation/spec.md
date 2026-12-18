@@ -131,7 +131,7 @@ container's frame rate. Refer to ADR 0368.
   whose headers pass the transport stream checks and whose two field pictures are centered
 - **WHEN** the field model opens it
 - **THEN** it admits the pictures, taking the field order from the parity of the first coded field
-  picture, and emits two field samples per source picture (ADR 0406)
+  picture, and emits two field samples per source picture (ADR 0414)
 
 #### Scenario: MPEG-2 field pictures with a pan-scan offset on the second field
 

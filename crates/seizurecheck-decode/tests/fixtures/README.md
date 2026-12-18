@@ -846,7 +846,7 @@ are checked as for stored pictures. `mpeg2-field-pictures-field-patch-tff.{m2v,t
 `mpeg2-field-pictures-field-patch-bff.{m2v,ts}` carry a 40%-width white patch in the top field
 on a black frame at 160x64 and 25 frames per second (25 frames, 50 fields) to pair with the
 frame-coded `mpeg2-field-patch-{tff,bff}.ts` fixtures in both field orders.
-`docs/adr/0406-the-field-model-admits-mpeg-2-field-pictures.md`.
+`docs/adr/0414-the-field-model-admits-mpeg-2-field-pictures.md`.
 
 ## Lengths and names that contradict the file
 

@@ -30,5 +30,5 @@ pictures. A flash confined to one field of a field-picture stream therefore went
 - `crates/seizurecheck-decode/tests/support/field_pictures.rs`, `tests/fixtures/generate.sh`,
   `tests/fixtures/README.md`, `tests/decode/presentation.rs`
 - `crates/seizurecheck-cli/tests/cli.rs` and `tests/reports.rs`
-- `docs/adr/0406-the-field-model-admits-mpeg-2-field-pictures.md`, `docs/adr/0264-*.md`,
+- `docs/adr/0414-the-field-model-admits-mpeg-2-field-pictures.md`, `docs/adr/0264-*.md`,
   `docs/adr/0307-*.md`, `docs/README.md`
