@@ -469,7 +469,7 @@ fn summary_row(rule_set: &RuleSetResult) -> SummaryRow {
                 first
                     .measurements
                     .iter()
-                    .map(measurement)
+                    .map(|measurement| measurement_against(measurement, Some(&first.limit)))
                     .collect::<Vec<_>>()
                     .join(", "),
                 failure_area(first),
@@ -571,6 +571,14 @@ pub(crate) const RECOMMENDATION: &str =
     "The clause is a recommendation; seizurecheck reports a pattern over its limits as a failure.";
 
 pub(crate) fn measurement(measurement: &Measurement) -> String {
+    measurement_against(measurement, None)
+}
+
+/// A measurement against its limit, and the limit the failure broke where the caller knows it.
+/// Under the strength or the duration limit of a relaxed tier the transitions count is the one
+/// above which the tier applies, which no count limit of its own caps, so it reads
+/// "(more than 6)": above 6 the tier applies, and the strength or the duration decides.
+fn measurement_against(measurement: &Measurement, broken: Option<&Limit>) -> String {
     let (measured, limit) = format::against(
         measurement.measured.value(),
         measurement.limit.value(),
@@ -582,10 +590,15 @@ pub(crate) fn measurement(measurement: &Measurement) -> String {
         measured
     };
     match measurement.quantity {
-        Quantity::TransitionsInOneSecond => format!(
-            "{measured} transitions in one second ({})",
-            format::limit(measurement.comparison, &limit)
-        ),
+        Quantity::TransitionsInOneSecond => {
+            let against = match broken {
+                Some(Limit::RelaxedStrength { .. } | Limit::RelaxedDuration { .. }) => {
+                    format::failing(measurement.comparison, &limit)
+                }
+                _ => format::limit(measurement.comparison, &limit),
+            };
+            format!("{measured} transitions in one second ({against})")
+        }
         Quantity::SceneChangesInOneSecond => format!(
             "{measured} scene changes in one second ({})",
             format::limit(measurement.comparison, &limit)
@@ -943,7 +956,11 @@ fn failure_view(
         found_in: failure.found_in.map(found_in),
         recommendation: failure.recommendation_in_words(),
         limit: limit(failure),
-        measurements: failure.measurements.iter().map(measurement).collect(),
+        measurements: failure
+            .measurements
+            .iter()
+            .map(|measurement| measurement_against(measurement, Some(&failure.limit)))
+            .collect(),
         area: labelled_area(failure),
         found: failure.pattern_found_in_words(),
         lenient: lenient_readings(failure, &rule_set.interpretations),
