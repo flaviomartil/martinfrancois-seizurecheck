@@ -98,13 +98,6 @@ impl RedOverlap {
     pub(super) const fn any(self) -> bool {
         self.own || self.bt709
     }
-
-    const fn active_under(self, readings: Readings) -> bool {
-        if readings.contains(LenientReading::NoRedRule) {
-            return false;
-        }
-        self.own || (self.bt709 && !readings.contains(LenientReading::RedShareInOwnPrimariesAlone))
-    }
 }
 
 /// Which limits of a relaxed tier one frame breaks under one combination of
@@ -358,7 +351,7 @@ impl TierState {
         let too_fast = self.with_lenient(too_fast, &breaks, |b| b.flashes);
         let too_strong = self.with_lenient(too_strong, &breaks, |b| b.strength);
         let too_long = self.with_lenient(too_long, &breaks, |b| b.duration);
-        let denied = self.with_lenient_denied(denied, red_overlap, &breaks);
+        let denied = self.with_lenient_denied(denied, &breaks);
         self.flashes.track(gate.pass(too_fast));
         self.strength.track(gate.pass(too_strong));
         self.duration.track(gate.pass(too_long));
@@ -597,7 +590,7 @@ impl TierState {
         let too_fast = self.with_lenient(too_fast, &breaks, |breaks| breaks.flashes);
         let too_strong = self.with_lenient(too_strong, &breaks, |breaks| breaks.strength);
         let too_long = self.with_lenient(too_long, &breaks, |breaks| breaks.duration);
-        let denied = self.with_lenient_denied(denied, red_overlap, &breaks);
+        let denied = self.with_lenient_denied(denied, &breaks);
         self.flashes.track(gate.pass(too_fast));
         self.strength.track(gate.pass(too_strong));
         self.duration.track(gate.pass(too_long));
@@ -732,13 +725,9 @@ impl TierState {
     fn with_lenient_denied(
         &self,
         failure: Option<Failure>,
-        red_overlap: RedOverlap,
         breaks: &[Option<TierBreaks>; TierReadings::LENIENT.len()],
     ) -> Option<Failure> {
         let still_breaks = |readings: Readings| {
-            if !red_overlap.active_under(readings) {
-                return false;
-            }
             let combination = TierReadings::of(readings);
             if combination == TierReadings::of(Readings::NONE) {
                 return true;
