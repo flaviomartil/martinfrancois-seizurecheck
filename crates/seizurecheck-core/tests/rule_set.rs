@@ -398,6 +398,9 @@ fn a_pattern_is_balanced_up_to_a_quarter_of_its_transitions() {
     // 5 against 3: the difference of 2 is a quarter of 8.
     assert!(balance.is_balanced(5, 3));
     assert!(balance.is_balanced(3, 5));
+    // 7 against 4: the difference of 3 is more than a quarter of 11.
+    assert!(!balance.is_balanced(7, 4));
+    assert!(!balance.is_balanced(4, 7));
     // 13 against 7: the difference of 6 is more than a quarter of 20.
     assert!(!balance.is_balanced(13, 7));
     assert!(balance.is_balanced(18, 18));

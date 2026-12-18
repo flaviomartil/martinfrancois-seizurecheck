@@ -342,14 +342,18 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0302](adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md): a 3840 by 2160 analysis under the pattern rule sets stays above 1 GB, with what it holds per pixel, narrowed by ADR 0323, ADR 0325 and ADR 0326
 - [ADR 0323](adr/0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md): the code values of 8-bit video are kept in 8 bits, and a change for memory may make the analysis up to about 1% slower, narrowed by ADR 0359
 - [ADR 0326](adr/0326-the-frame-map-is-built-one-direction-at-a-time.md): the frame map is built one direction at a time
-- [ADR 0385](adr/0385-bound-pattern-area-before-classifying-motion.md) records the area and time bounds used to settle pattern results on multiple cores, narrowed by ADR 0387
+- [ADR 0385](adr/0385-bound-pattern-area-before-classifying-motion.md) records the area and time bounds used to settle pattern results on multiple cores, narrowed by ADR 0387 and ADR 0402
 - [ADR 0386](adr/0386-reuse-pattern-worker-buffers-across-frames.md) records the allocation cost of the detailed pattern checks on Linux.
 - [ADR 0387](adr/0387-report-short-pattern-warnings-from-the-presence-map.md) records how the bounded check counts short exposures and reuses their pixel maps, narrowed by ADR 0391.
 - [ADR 0391](adr/0391-replay-patterns-from-an-empty-map.md) records when detailed pattern checks can start later in the file, narrowed by ADR 0397.
 - [ADR 0392](adr/0392-check-motion-history-before-shortening-pattern-replay.md) records what proves that older motion history no longer affects a result.
 - [ADR 0394](adr/0394-share-the-worker-pool-with-pattern-scans.md) records how independent spatial checks use the same threads as flash analysis, narrowed by ADR 0398.
-- [ADR 0397](adr/0397-keyframe-seeking-replay-and-still-capture.md): pattern replay and missing still capture seek backward to nearby keyframes with verification and sequential fallback.
-- [ADR 0398](adr/0398-band-persistent-multi-frame-flash-batching.md): eligible whole-frame flash passes batch up to 7 consecutive frames per band to keep per-pixel state in L2 cache.
+- [ADR 0397](adr/0397-keyframe-seeking-replay-and-still-capture.md): pattern replay and missing still capture seek backward to nearby keyframes with verification and sequential fallback, narrowed by ADR 0404.
+- [ADR 0398](adr/0398-band-persistent-multi-frame-flash-batching.md): eligible whole-frame flash passes batch up to 7 consecutive frames per band to keep per-pixel state in L2 cache, narrowed by ADR 0401.
+- [ADR 0401](adr/0401-all-six-band-persistent-batching-and-bit-sliced-counters.md): all-six flash passes batch up to 20 consecutive frames per band with 64-pixel bit-sliced counters and overlapped Phase 1b execution.
+- [ADR 0402](adr/0402-quantized-row-major-pattern-bounding-and-compaction.md): pattern bounding scans quantized `i16` row-major tiles with proven hitting-set sampling, descending-edge Boyer-Moore probing and single-pass compaction.
+- [ADR 0403](adr/0403-lazy-red-share-certification-for-whole-frame-cohorts.md): whole-frame red-share cohorts certify lazily with bounded in-memory Level-2 verification while windowed WCAG stays eager.
+- [ADR 0404](adr/0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md): parallel pattern replay runs up to four LPT-ordered workers on one shared Rayon pool with shared grey-code planes and guarded mid-stretch split trials.
 - [ADR 0376](adr/0376-reuse-pattern-measurements-on-repeated-pictures.md): repeated pictures reuse their frame maps while pattern and motion windows advance
 - [ADR 0359](adr/0359-the-frame-map-built-one-direction-at-a-time-may-take-2-6-percent-more-time.md): the frame map built one direction at a time may take the 2.6% more time measured on four threads on the fast cuts clip, an exception to the 1% rule for this change only
 - [ADR 0190](adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md): the Trace tests start workers in proportion to the test memory limit
@@ -521,7 +525,10 @@ Platform, language and decoding:
 - [ADR 0018](adr/0018-cpu-only-and-a-benchmark-instead-of-a-speed-target.md): processor only, with a CI benchmark,
   narrowed by ADR 0127
 - [ADR 0127](adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md): the
-  benchmark fails when the head takes a quarter longer than the base
+  benchmark fails when the head takes a quarter longer than the base, narrowed by ADR 0405
+- [ADR 0405](adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md): feature-film
+  speed is guarded by fast structural tests in `ci/run` and a pinned-baseline ABBA `film_speed`
+  benchmark workflow on code pull requests, main pushes and nightly
 - [ADR 0311](adr/0311-the-core-crate-is-built-as-one-codegen-unit-in-release-builds.md): release
   builds compile `seizurecheck-core` as one codegen unit, so that where code sits in the crate does
   not decide what the compiler inlines into the analysis
@@ -861,7 +868,8 @@ How the work is run:
 - [ADR 0357](adr/0357-breaking-changes-stay-allowed-until-1-0-0.md): breaking changes stay allowed
   until the maintainer declares 1.0.0, and each one is marked in the version and the changelog
 - [ADR 0327](adr/0327-contributors-claim-an-issue-with-take-through-the-shared-claim-workflows.md):
-  contributors claim an issue with `/take` through martinfrancois's shared claim workflows, narrowed by ADR 0388 and ADR 0399
+  contributors claim an issue with `/take` through martinfrancois's shared claim workflows, narrowed by ADR 0388, ADR 0399 and ADR 0400
+- [ADR 0400](adr/0400-count-only-issues-without-an-open-pr.md) explains which issues count toward the claim limit.
 - [ADR 0399](adr/0399-volunteering-during-triage.md) records when a maintainer assigns a volunteer during triage.
 - [ADR 0301](adr/0301-an-issue-shows-its-state-through-its-status-field.md): an issue shows its
   state through GitHub's status field, and labels say its priority, its size and why it waits,
