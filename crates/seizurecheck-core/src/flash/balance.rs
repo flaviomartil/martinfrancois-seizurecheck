@@ -69,6 +69,69 @@ struct Tile {
     y1: usize,
 }
 
+type TileBoundsRow = Vec<(u32, u32)>;
+type TileBoundsGrid = Vec<TileBoundsRow>;
+type MotionCacheEntry = (
+    (super::clock::FrameNumber, u32),
+    std::sync::Arc<FrameShiftCache>,
+);
+
+/// Shared per-frame cache of tile min/max bounds and verified non-repeating
+/// motion shifts for one `(photometry, frame, residual)` triple, so multiple
+/// rule sets evaluating the same failing frame reuse work lock-free.
+#[derive(Debug)]
+pub(crate) struct FrameShiftCache {
+    global_disjoint: std::sync::OnceLock<bool>,
+    bounds: std::sync::OnceLock<(TileBoundsGrid, TileBoundsGrid)>,
+    shifts: Vec<std::sync::OnceLock<Option<Shift>>>,
+}
+
+impl FrameShiftCache {
+    pub(crate) fn new(tile_cols: usize, tile_rows: usize) -> Self {
+        let total = tile_cols * tile_rows;
+        let mut shifts = Vec::with_capacity(total);
+        for _ in 0..total {
+            shifts.push(std::sync::OnceLock::new());
+        }
+        Self {
+            global_disjoint: std::sync::OnceLock::new(),
+            bounds: std::sync::OnceLock::new(),
+            shifts,
+        }
+    }
+}
+
+/// Small bounded cache of recent [`FrameShiftCache`] entries per photometry.
+#[derive(Debug, Default)]
+pub(crate) struct MotionCache {
+    entries: std::sync::Mutex<Vec<MotionCacheEntry>>,
+}
+
+impl MotionCache {
+    pub(crate) fn get_or_init(
+        &self,
+        frame: super::clock::FrameNumber,
+        residual: u32,
+        boxes: Boxes,
+    ) -> std::sync::Arc<FrameShiftCache> {
+        let key = (frame, residual);
+        let mut guard = self.entries.lock().expect("motion cache lock");
+        if let Some((_, entry)) = guard.iter().find(|(k, _)| *k == key) {
+            return std::sync::Arc::clone(entry);
+        }
+        let tile_side = boxes.tile_side();
+        let entry = std::sync::Arc::new(FrameShiftCache::new(
+            boxes.width.div_ceil(tile_side),
+            boxes.height.div_ceil(tile_side),
+        ));
+        if guard.len() >= 16 {
+            guard.remove(0);
+        }
+        guard.push((key, std::sync::Arc::clone(&entry)));
+        entry
+    }
+}
+
 /// The three consecutive luminance planes (`N`, `N - 1`, `N - 2`) and residual
 /// tolerance needed to measure how many transitions of a failing frame look
 /// like motion over non-repeating content.
@@ -78,6 +141,7 @@ pub(crate) struct MotionContext<'a> {
     pub(crate) previous: &'a [u32],
     pub(crate) before_previous: &'a [u32],
     pub(crate) residual: u32,
+    pub(crate) shift_cache: Option<&'a FrameShiftCache>,
 }
 
 /// A quarter of the critical luminance difference, in photometry units
@@ -105,6 +169,7 @@ pub(crate) fn motion_context_from_history(
         previous,
         before_previous,
         residual,
+        shift_cache: None,
     })
 }
 
@@ -608,7 +673,7 @@ impl Boxes {
             })
             .collect();
 
-        self.measure_motion(motion, bands, |tile, active_out| {
+        self.measure_motion(motion, bands, |tile, visit| {
             let first_band = tile.y0 / band_rows;
             let last_band = (tile.y1 - 1) / band_rows;
             for (band, delta_plan_opt) in band_plans
@@ -657,8 +722,8 @@ impl Boxes {
                                 let b = active.trailing_zeros() as usize;
                                 active &= active - 1;
                                 let col = base_col + b;
-                                if col >= tile.x0 && col < tile.x1 {
-                                    active_out.push((col, y));
+                                if col >= tile.x0 && col < tile.x1 && !visit(col, y) {
+                                    return;
                                 }
                             }
                         }
@@ -680,8 +745,9 @@ impl Boxes {
                                 let b = cand.trailing_zeros() as usize;
                                 cand &= cand - 1;
                                 let col = base_col + b;
-                                if col >= tile.x0 && col < tile.x1 && has(col, y) {
-                                    active_out.push((col, y));
+                                if col >= tile.x0 && col < tile.x1 && has(col, y) && !visit(col, y)
+                                {
+                                    return;
                                 }
                             }
                         }
@@ -700,7 +766,7 @@ impl Boxes {
     ) -> u64 {
         let over_bands: Vec<WithRuns<'_>> = over.bands(bands).collect();
         let band_rows = crate::bands::BAND_ROWS;
-        self.measure_motion(motion, bands, |tile, active_out| {
+        self.measure_motion(motion, bands, |tile, visit| {
             let first_band = tile.y0 / band_rows;
             let last_band = (tile.y1 - 1) / band_rows;
             for (band, &over_b) in over_bands
@@ -720,8 +786,8 @@ impl Boxes {
                     let p_base = local_row * self.width;
                     let tr_row = &transitions[y * self.width..][..self.width];
                     for (x, tr) in tr_row.iter().enumerate().take(tile.x1).skip(tile.x0) {
-                        if tr.is_some() && over_b.has(p_base + x) {
-                            active_out.push((x, y));
+                        if tr.is_some() && over_b.has(p_base + x) && !visit(x, y) {
+                            return;
                         }
                     }
                 }
@@ -742,7 +808,7 @@ impl Boxes {
         let width_aligned = self.width.is_multiple_of(64);
         let blocks_per_row = self.width / 64;
         let band_rows = crate::bands::BAND_ROWS;
-        self.measure_motion(motion, bands, |tile, active_out| {
+        self.measure_motion(motion, bands, |tile, visit| {
             let first_band = tile.y0 / band_rows;
             let last_band = (tile.y1 - 1) / band_rows;
             for (band, &over_b) in over_bands
@@ -783,8 +849,8 @@ impl Boxes {
                                 let b = active.trailing_zeros() as usize;
                                 active &= active - 1;
                                 let col = base_col + b;
-                                if col >= tile.x0 && col < tile.x1 {
-                                    active_out.push((col, y));
+                                if col >= tile.x0 && col < tile.x1 && !visit(col, y) {
+                                    return;
                                 }
                             }
                         } else {
@@ -793,8 +859,12 @@ impl Boxes {
                                 let b = bits.trailing_zeros() as usize;
                                 bits &= bits - 1;
                                 let col = base_col + b;
-                                if col >= tile.x0 && col < tile.x1 && over_b.has(p_base + col) {
-                                    active_out.push((col, y));
+                                if col >= tile.x0
+                                    && col < tile.x1
+                                    && over_b.has(p_base + col)
+                                    && !visit(col, y)
+                                {
+                                    return;
                                 }
                             }
                         }
@@ -810,7 +880,7 @@ impl Boxes {
         self,
         motion: MotionContext<'_>,
         bands: &Bands,
-        tile_active: impl Fn(Tile, &mut Vec<(usize, usize)>) + Sync,
+        visit_active: impl Fn(Tile, &mut dyn FnMut(usize, usize) -> bool) + Sync,
     ) -> u64 {
         let width = self.width;
         let height = self.height;
@@ -821,106 +891,139 @@ impl Boxes {
         {
             return 0;
         }
+        if let Some(cache) = motion.shift_cache
+            && cache.global_disjoint.get() == Some(&true)
+        {
+            return 0;
+        }
         let tile_side = self.tile_side();
         let reach = self.motion_reach();
-        let reach_u = reach.unsigned_abs();
         let residual = u64::from(motion.residual);
         let tile_cols = width.div_ceil(tile_side);
         let tile_rows = height.div_ceil(tile_side);
         let row_jobs: Vec<usize> = (0..tile_rows).collect();
 
-        // Phase 1: per-tile min/max bounds on `previous` (parallel, ~1 KB).
-        let prev_bounds_rows: Vec<Vec<(u32, u32)>> = bands.run(row_jobs.clone(), |ty| {
-            let y0 = ty * tile_side;
-            let y1 = (y0 + tile_side).min(height);
-            let mut row_bounds = Vec::with_capacity(tile_cols);
-            for tx in 0..tile_cols {
-                let x0 = tx * tile_side;
-                let x1 = (x0 + tile_side).min(width);
-                row_bounds.push(tile_min_max(
-                    motion.previous,
-                    width,
-                    Tile { x0, x1, y0, y1 },
-                ));
-            }
-            row_bounds
-        });
-
-        // Phase 2: filter active tiles with zero-shift check and exact min/max
-        // range rejection over the reachable neighborhood before building any
-        // integral images.
-        let candidates_by_row: Vec<Vec<MotionCandidate>> = bands.run(row_jobs, |ty| {
-            let y0 = ty * tile_side;
-            let y1 = (y0 + tile_side).min(height);
-            let mut row_candidates = Vec::new();
-            for tx in 0..tile_cols {
-                let x0 = tx * tile_side;
-                let x1 = (x0 + tile_side).min(width);
-                let tile = Tile { x0, x1, y0, y1 };
-                let mut active = Vec::new();
-                tile_active(tile, &mut active);
-                if active.is_empty() {
-                    continue;
-                }
-                let zero = Shift { dx: 0, dy: 0 };
-                let zero_mean = mean_difference_bounded(
+        // Build or reuse per-tile (min, max) bounds for `current` and `previous`,
+        // and short-circuit immediately when the whole frame is disjoint by > residual.
+        let owned_bounds;
+        let (cur_bounds, prev_bounds) = if let Some(cache) = motion.shift_cache {
+            let pair = cache.bounds.get_or_init(|| {
+                build_tile_bounds(
                     motion.current,
                     motion.previous,
                     width,
                     height,
-                    tile,
-                    zero,
-                    residual,
-                );
-                if zero_mean == Some(0) {
-                    continue;
-                }
-                let limit = zero_mean.map_or(residual, |m| m - 1);
-                let (cur_min, cur_max) = tile_min_max(motion.current, width, tile);
-                let (prev_min, prev_max) =
-                    region_min_max(&prev_bounds_rows, tile_side, width, height, tile, reach_u);
-                if (cur_min > prev_max && u64::from(cur_min - prev_max) > limit)
-                    || (prev_min > cur_max && u64::from(prev_min - cur_max) > limit)
-                {
-                    continue;
-                }
-                row_candidates.push(MotionCandidate {
-                    tile,
-                    active,
-                    zero_best: zero_mean,
-                    limit,
-                });
-            }
-            row_candidates
-        });
+                    tile_side,
+                    bands,
+                )
+            });
+            (&pair.0, &pair.1)
+        } else {
+            owned_bounds = build_tile_bounds(
+                motion.current,
+                motion.previous,
+                width,
+                height,
+                tile_side,
+                bands,
+            );
+            (&owned_bounds.0, &owned_bounds.1)
+        };
 
-        let candidates: Vec<MotionCandidate> = candidates_by_row.into_iter().flatten().collect();
-        if candidates.is_empty() {
+        let disjoint = if let Some(cache) = motion.shift_cache {
+            *cache
+                .global_disjoint
+                .get_or_init(|| frames_globally_disjoint(cur_bounds, prev_bounds, residual))
+        } else {
+            frames_globally_disjoint(cur_bounds, prev_bounds, residual)
+        };
+        if disjoint {
             return 0;
         }
 
-        // Phase 3: build 2D summed-area tables lazily only when at least one
-        // tile survives the exact range reject, then evaluate candidates in
-        // parallel using an exact 4-quadrant triangle-inequality lower bound.
-        let integrals = IntegralPlane::build(motion.current, width, height)
-            .zip(IntegralPlane::build(motion.previous, width, height));
-        let planes = MotionPlanes {
-            current: motion.current,
-            previous: motion.previous,
-            integrals: integrals.as_ref(),
-            width,
-            height,
-        };
-        let per_tile = bands.run(candidates, |cand| {
-            evaluate_motion_candidate(
-                &planes,
-                motion.before_previous,
-                &cand,
+        let per_row = bands.run(row_jobs, |ty| {
+            self.measure_motion_tile_row(
+                &motion,
+                ty,
+                tile_side,
+                tile_cols,
                 reach,
-                motion.residual,
+                &cur_bounds[ty],
+                prev_bounds,
+                &visit_active,
             )
         });
-        per_tile.into_iter().sum()
+        per_row.into_iter().sum()
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "tile row coordinates, precomputed bounds, and active-pixel visitor"
+    )]
+    fn measure_motion_tile_row(
+        self,
+        motion: &MotionContext<'_>,
+        ty: usize,
+        tile_side: usize,
+        tile_cols: usize,
+        reach: isize,
+        cur_row: &[(u32, u32)],
+        prev_bounds: &TileBoundsGrid,
+        visit_active: &impl Fn(Tile, &mut dyn FnMut(usize, usize) -> bool),
+    ) -> u64 {
+        let width = self.width;
+        let height = self.height;
+        let reach_u = reach.unsigned_abs();
+        let residual = u64::from(motion.residual);
+        let y0 = ty * tile_side;
+        let y1 = (y0 + tile_side).min(height);
+        let mut scratch = LocalIntegralScratch::default();
+        let mut explained = 0_u64;
+        for (tx, &(cur_min, cur_max)) in cur_row.iter().enumerate() {
+            let x0 = tx * tile_side;
+            let x1 = (x0 + tile_side).min(width);
+            let tile = Tile { x0, x1, y0, y1 };
+            let (prev_min, prev_max) =
+                region_min_max(prev_bounds, tile_side, width, height, tile, reach_u);
+            if (cur_min > prev_max && u64::from(cur_min - prev_max) > residual)
+                || (prev_min > cur_max && u64::from(prev_min - cur_max) > residual)
+            {
+                continue;
+            }
+            let mut has_active = false;
+            visit_active(tile, &mut |_, _| {
+                has_active = true;
+                false
+            });
+            if !has_active {
+                continue;
+            }
+            let mut compute = || {
+                resolve_tile_shift(
+                    motion,
+                    width,
+                    height,
+                    tile,
+                    reach,
+                    (cur_min, cur_max),
+                    (prev_min, prev_max),
+                    &mut scratch,
+                )
+            };
+            let verified = if let Some(slot) = motion
+                .shift_cache
+                .and_then(|cache| cache.shifts.get(ty * tile_cols + tx))
+            {
+                *slot.get_or_init(compute)
+            } else {
+                compute()
+            };
+            if let Some(shift) = verified {
+                explained +=
+                    count_explained_for_tile(motion, width, height, tile, shift, visit_active);
+            }
+        }
+        explained
     }
 
     /// The transitions of the flash area in each box that the rows of one
@@ -1083,45 +1186,64 @@ fn mean_difference_bounded(
     Some(sum / count_u64)
 }
 
-struct MotionCandidate {
-    tile: Tile,
-    active: Vec<(usize, usize)>,
-    zero_best: Option<u64>,
-    limit: u64,
+/// Reusable L1-cache buffers for tile-local 2D summed-area tables (`<= 42 KB` at 1080p).
+#[derive(Default)]
+struct LocalIntegralScratch {
+    cur: Vec<u64>,
+    prev: Vec<u64>,
 }
 
-/// 2D summed-area table for exact O(1) rectangle sums over a `u32` luminance plane.
-struct IntegralPlane {
+/// 2D summed-area table over a sub-rectangle `[origin_x..origin_x+w) x [origin_y..origin_y+h)`.
+struct LocalIntegral<'a> {
+    origin_x: usize,
+    origin_y: usize,
     stride: usize,
-    sums: Vec<u64>,
+    sums: &'a [u64],
 }
 
-impl IntegralPlane {
-    fn build(plane: &[u32], width: usize, height: usize) -> Option<Self> {
-        let pixels = width.checked_mul(height)?;
-        if u128::try_from(pixels).ok()? * u128::from(u32::MAX) > u128::from(u64::MAX) {
-            return None;
-        }
-        let stride = width + 1;
-        let mut sums = vec![0_u64; stride * (height + 1)];
-        for y in 0..height {
-            let src_row = &plane[y * width..(y + 1) * width];
-            let prev_start = y * stride;
-            let cur_start = (y + 1) * stride;
+impl<'a> LocalIntegral<'a> {
+    fn build_into(
+        buf: &'a mut Vec<u64>,
+        plane: &[u32],
+        width: usize,
+        x0: usize,
+        y0: usize,
+        x1: usize,
+        y1: usize,
+    ) -> Self {
+        let w = x1 - x0;
+        let h = y1 - y0;
+        let stride = w + 1;
+        let needed = stride * (h + 1);
+        buf.clear();
+        buf.resize(needed, 0);
+        for ly in 0..h {
+            let src_row = &plane[(y0 + ly) * width + x0..(y0 + ly) * width + x1];
+            let prev_start = ly * stride;
+            let cur_start = (ly + 1) * stride;
             let mut row_acc = 0_u64;
-            for x in 0..width {
-                row_acc += u64::from(src_row[x]);
-                sums[cur_start + x + 1] = sums[prev_start + x + 1] + row_acc;
+            for lx in 0..w {
+                row_acc += u64::from(src_row[lx]);
+                buf[cur_start + lx + 1] = buf[prev_start + lx + 1] + row_acc;
             }
         }
-        Some(Self { stride, sums })
+        Self {
+            origin_x: x0,
+            origin_y: y0,
+            stride,
+            sums: buf.as_slice(),
+        }
     }
 
     #[inline]
     fn rect_sum(&self, x0: usize, y0: usize, x1: usize, y1: usize) -> u64 {
-        let top = y0 * self.stride;
-        let bot = y1 * self.stride;
-        self.sums[bot + x1] + self.sums[top + x0] - self.sums[top + x1] - self.sums[bot + x0]
+        let lx0 = x0 - self.origin_x;
+        let ly0 = y0 - self.origin_y;
+        let lx1 = x1 - self.origin_x;
+        let ly1 = y1 - self.origin_y;
+        let top = ly0 * self.stride;
+        let bot = ly1 * self.stride;
+        self.sums[bot + lx1] + self.sums[top + lx0] - self.sums[top + lx1] - self.sums[bot + lx0]
     }
 }
 
@@ -1137,8 +1259,67 @@ fn tile_min_max(plane: &[u32], width: usize, tile: Tile) -> (u32, u32) {
     (lo, hi)
 }
 
+fn build_tile_bounds(
+    current: &[u32],
+    previous: &[u32],
+    width: usize,
+    height: usize,
+    tile_side: usize,
+    bands: &Bands,
+) -> (TileBoundsGrid, TileBoundsGrid) {
+    let tile_cols = width.div_ceil(tile_side);
+    let tile_rows = height.div_ceil(tile_side);
+    let jobs: Vec<usize> = (0..tile_rows).collect();
+    let pairs: Vec<(TileBoundsRow, TileBoundsRow)> = bands.run(jobs, |ty| {
+        let y0 = ty * tile_side;
+        let y1 = (y0 + tile_side).min(height);
+        let mut c_row = Vec::with_capacity(tile_cols);
+        let mut p_row = Vec::with_capacity(tile_cols);
+        for tx in 0..tile_cols {
+            let x0 = tx * tile_side;
+            let x1 = (x0 + tile_side).min(width);
+            let tile = Tile { x0, x1, y0, y1 };
+            c_row.push(tile_min_max(current, width, tile));
+            p_row.push(tile_min_max(previous, width, tile));
+        }
+        (c_row, p_row)
+    });
+    let mut cur_rows = Vec::with_capacity(tile_rows);
+    let mut prev_rows = Vec::with_capacity(tile_rows);
+    for (c, p) in pairs {
+        cur_rows.push(c);
+        prev_rows.push(p);
+    }
+    (cur_rows, prev_rows)
+}
+
+fn frames_globally_disjoint(
+    cur_bounds: &TileBoundsGrid,
+    prev_bounds: &TileBoundsGrid,
+    residual: u64,
+) -> bool {
+    let mut cur_lo = u32::MAX;
+    let mut cur_hi = 0_u32;
+    for row in cur_bounds {
+        for &(lo, hi) in row {
+            cur_lo = cur_lo.min(lo);
+            cur_hi = cur_hi.max(hi);
+        }
+    }
+    let mut prev_lo = u32::MAX;
+    let mut prev_hi = 0_u32;
+    for row in prev_bounds {
+        for &(lo, hi) in row {
+            prev_lo = prev_lo.min(lo);
+            prev_hi = prev_hi.max(hi);
+        }
+    }
+    (cur_lo > prev_hi && u64::from(cur_lo - prev_hi) > residual)
+        || (prev_lo > cur_hi && u64::from(prev_lo - cur_hi) > residual)
+}
+
 fn region_min_max(
-    bounds_rows: &[Vec<(u32, u32)>],
+    bounds_rows: &TileBoundsGrid,
     tile_side: usize,
     width: usize,
     height: usize,
@@ -1160,80 +1341,126 @@ fn region_min_max(
     (lo, hi)
 }
 
-struct MotionPlanes<'a> {
+fn count_explained_for_tile(
+    motion: &MotionContext<'_>,
+    width: usize,
+    height: usize,
+    tile: Tile,
+    shift: Shift,
+    visit_active: &impl Fn(Tile, &mut dyn FnMut(usize, usize) -> bool),
+) -> u64 {
+    let mut explained = 0_u64;
+    visit_active(tile, &mut |x, y| {
+        if let Some(other_x) = x.checked_add_signed(shift.dx)
+            && let Some(other_y) = y.checked_add_signed(shift.dy)
+            && other_x < width
+            && other_y < height
+            && motion.current[y * width + x].abs_diff(motion.previous[other_y * width + other_x])
+                <= motion.residual
+        {
+            explained += 1;
+        }
+        true
+    });
+    explained
+}
+
+struct LocalMotionPlanes<'a> {
     current: &'a [u32],
     previous: &'a [u32],
-    integrals: Option<&'a (IntegralPlane, IntegralPlane)>,
+    cur_integral: Option<LocalIntegral<'a>>,
+    prev_integral: Option<LocalIntegral<'a>>,
     width: usize,
     height: usize,
 }
 
-fn evaluate_motion_candidate(
-    planes: &MotionPlanes<'_>,
-    before_previous: &[u32],
-    cand: &MotionCandidate,
+#[expect(
+    clippy::too_many_arguments,
+    reason = "tile bounds, reach, precomputed min/max, and reusable L1 scratch buffers"
+)]
+fn resolve_tile_shift(
+    motion: &MotionContext<'_>,
+    width: usize,
+    height: usize,
+    tile: Tile,
     reach: isize,
-    residual_u32: u32,
-) -> u64 {
-    let residual = u64::from(residual_u32);
-    let Some((shift, _mean)) =
-        best_shift_candidates(planes, cand.tile, reach, cand.zero_best, cand.limit)
-    else {
-        return 0;
-    };
-    if shift.dx == 0 && shift.dy == 0 {
-        return 0;
-    }
-    // Backward check: the frame before `previous`, moved by the same shift,
-    // must match `previous` within the residual.
-    if mean_difference_bounded(
-        planes.previous,
-        before_previous,
-        planes.width,
-        planes.height,
-        cand.tile,
-        shift,
+    cur_range: (u32, u32),
+    prev_range: (u32, u32),
+    scratch: &mut LocalIntegralScratch,
+) -> Option<Shift> {
+    let residual = u64::from(motion.residual);
+    let zero = Shift { dx: 0, dy: 0 };
+    let zero_mean = mean_difference_bounded(
+        motion.current,
+        motion.previous,
+        width,
+        height,
+        tile,
+        zero,
         residual,
-    )
-    .is_none()
+    );
+    if zero_mean == Some(0) {
+        return None;
+    }
+    let limit = zero_mean.map_or(residual, |m| m - 1);
+    if (cur_range.0 > prev_range.1 && u64::from(cur_range.0 - prev_range.1) > limit)
+        || (prev_range.0 > cur_range.1 && u64::from(prev_range.0 - cur_range.1) > limit)
     {
-        return 0;
+        return None;
     }
-    // Repeat test: content that repeats within 5 steps along or against
-    // the shift is counted as flashing, not non-repeating motion.
-    if repeats_along_shift(
-        planes.current,
-        planes.width,
-        planes.height,
-        cand.tile,
+    let reach_u = reach.unsigned_abs();
+    let px0 = tile.x0.saturating_sub(reach_u);
+    let py0 = tile.y0.saturating_sub(reach_u);
+    let px1 = (tile.x1 + reach_u).min(width);
+    let py1 = (tile.y1 + reach_u).min(height);
+    let cur_int = LocalIntegral::build_into(
+        &mut scratch.cur,
+        motion.current,
+        width,
+        tile.x0,
+        tile.y0,
+        tile.x1,
+        tile.y1,
+    );
+    let prev_int = LocalIntegral::build_into(
+        &mut scratch.prev,
+        motion.previous,
+        width,
+        px0,
+        py0,
+        px1,
+        py1,
+    );
+    let planes = LocalMotionPlanes {
+        current: motion.current,
+        previous: motion.previous,
+        cur_integral: Some(cur_int),
+        prev_integral: Some(prev_int),
+        width,
+        height,
+    };
+    let (shift, _mean) = best_shift_local(&planes, tile, reach, zero_mean, limit)?;
+    if shift.dx == 0 && shift.dy == 0 {
+        return None;
+    }
+    mean_difference_bounded(
+        motion.previous,
+        motion.before_previous,
+        width,
+        height,
+        tile,
         shift,
         residual,
-    ) {
-        return 0;
+    )?;
+    if repeats_along_shift(motion.current, width, height, tile, shift, residual) {
+        return None;
     }
-    let mut explained = 0_u64;
-    for &(x, y) in &cand.active {
-        let Some(other_x) = x.checked_add_signed(shift.dx) else {
-            continue;
-        };
-        let Some(other_y) = y.checked_add_signed(shift.dy) else {
-            continue;
-        };
-        if other_x < planes.width
-            && other_y < planes.height
-            && planes.current[y * planes.width + x]
-                .abs_diff(planes.previous[other_y * planes.width + other_x])
-                <= residual_u32
-        {
-            explained += 1;
-        }
-    }
-    explained
+    Some(shift)
 }
 
 #[inline]
-fn mean_difference_with_integrals(
-    planes: &MotionPlanes<'_>,
+fn mean_difference_with_local_integrals(
+    planes: &LocalMotionPlanes<'_>,
     tile: Tile,
     shift: Shift,
     max_mean: u64,
@@ -1277,7 +1504,7 @@ fn mean_difference_with_integrals(
         .saturating_add(count_u64 - 1);
     let bx0 = ox0.checked_add_signed(shift.dx)?;
     let by0 = oy0.checked_add_signed(shift.dy)?;
-    if let Some((ic, ip)) = planes.integrals {
+    if let (Some(ic), Some(ip)) = (&planes.cur_integral, &planes.prev_integral) {
         let oxm = ox0 + span_w / 2;
         let oym = oy0 + span_h / 2;
         let bx1 = bx0 + span_w;
@@ -1316,8 +1543,8 @@ fn mean_difference_with_integrals(
 /// The whole-pixel shift, at most `reach` pixels each way, that best maps `previous` onto
 /// `current` over `tile` within `residual`, given the already-tested `(0, 0)` result and
 /// expanding outward by Chebyshev radius so ties pick the smallest shift.
-fn best_shift_candidates(
-    planes: &MotionPlanes<'_>,
+fn best_shift_local(
+    planes: &LocalMotionPlanes<'_>,
     tile: Tile,
     reach: isize,
     zero_best: Option<u64>,
@@ -1328,7 +1555,8 @@ fn best_shift_candidates(
         for dx in -radius..=radius {
             for dy in [-radius, radius] {
                 let shift = Shift { dx, dy };
-                if let Some(mean) = mean_difference_with_integrals(planes, tile, shift, limit) {
+                if let Some(mean) = mean_difference_with_local_integrals(planes, tile, shift, limit)
+                {
                     best = Some((shift, mean));
                     if mean == 0 {
                         return best;
@@ -1340,7 +1568,8 @@ fn best_shift_candidates(
         for dy in (-(radius - 1))..radius {
             for dx in [-radius, radius] {
                 let shift = Shift { dx, dy };
-                if let Some(mean) = mean_difference_with_integrals(planes, tile, shift, limit) {
+                if let Some(mean) = mean_difference_with_local_integrals(planes, tile, shift, limit)
+                {
                     best = Some((shift, mean));
                     if mean == 0 {
                         return best;
@@ -1370,7 +1599,6 @@ mod tests {
         };
         let prev: Vec<u32> = (0..width * height).map(|_| next()).collect();
         let mut cur = vec![0_u32; width * height];
-        // Pan by (3, -2) with slight noise inside the overlapping area.
         for y in 0..height {
             for x in 0..width {
                 let px = x.saturating_add(3).min(width - 1);
@@ -1378,9 +1606,6 @@ mod tests {
                 cur[y * width + x] = prev[py * width + px].saturating_add(next() % 15);
             }
         }
-        let integrals = IntegralPlane::build(&cur, width, height)
-            .zip(IntegralPlane::build(&prev, width, height));
-        assert!(integrals.is_some());
         let tile = Tile {
             x0: 8,
             x1: 24,
@@ -1388,17 +1613,19 @@ mod tests {
             y1: 20,
         };
         let reach = 8_isize;
+        let reach_u = reach.unsigned_abs();
         let residual = 500_u64;
 
-        // Brute-force reference without integral lower bound.
         let zero = Shift { dx: 0, dy: 0 };
         let zero_mean = mean_difference_bounded(&cur, &prev, width, height, tile, zero, residual);
         let limit = zero_mean.map_or(residual, |m| m - 1);
-        let expected = best_shift_candidates(
-            &MotionPlanes {
+
+        let expected = best_shift_local(
+            &LocalMotionPlanes {
                 current: &cur,
                 previous: &prev,
-                integrals: None,
+                cur_integral: None,
+                prev_integral: None,
                 width,
                 height,
             },
@@ -1407,11 +1634,31 @@ mod tests {
             zero_mean,
             limit,
         );
-        let actual = best_shift_candidates(
-            &MotionPlanes {
+        let mut scratch = LocalIntegralScratch::default();
+        let cur_int = LocalIntegral::build_into(
+            &mut scratch.cur,
+            &cur,
+            width,
+            tile.x0,
+            tile.y0,
+            tile.x1,
+            tile.y1,
+        );
+        let prev_int = LocalIntegral::build_into(
+            &mut scratch.prev,
+            &prev,
+            width,
+            tile.x0.saturating_sub(reach_u),
+            tile.y0.saturating_sub(reach_u),
+            (tile.x1 + reach_u).min(width),
+            (tile.y1 + reach_u).min(height),
+        );
+        let actual = best_shift_local(
+            &LocalMotionPlanes {
                 current: &cur,
                 previous: &prev,
-                integrals: integrals.as_ref(),
+                cur_integral: Some(cur_int),
+                prev_integral: Some(prev_int),
                 width,
                 height,
             },
@@ -1423,7 +1670,7 @@ mod tests {
         assert_eq!(actual, expected);
         assert_eq!(actual.map(|(s, _)| s), Some(Shift { dx: 3, dy: -2 }));
 
-        // High-contrast uniform flash: exact min/max reject must reject with zero shifts.
+        // High-contrast uniform flash: exact min/max reject skips all shifts.
         let dark = vec![100_u32; width * height];
         let bright = vec![50_000_u32; width * height];
         let (cur_min, cur_max) = tile_min_max(&bright, width, tile);

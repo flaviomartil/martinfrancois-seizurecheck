@@ -682,17 +682,28 @@ impl CountedFrame<'_> {
         })
         .flatten()
         .and_then(|over| {
+            let shift_cache;
             let motion = match self.stage.detection {
                 Detection::Luminance(index) => {
                     let detection = &self.detections[detection_for(self.detections, index)];
                     let residual = crate::flash::balance::motion_residual(
                         detection.critical_difference.least_change_cd_m2,
                     );
+                    let phot = &self.photometries[detection.photometry];
+                    shift_cache = Some(phot.motion_cache.get_or_init(
+                        self.counted.number,
+                        residual,
+                        self.boxes,
+                    ));
                     crate::flash::balance::motion_context_from_history(
-                        &self.photometries[detection.photometry].luminance,
+                        &phot.luminance,
                         self.counted.number,
                         residual,
                     )
+                    .map(|mut ctx| {
+                        ctx.shift_cache = shift_cache.as_deref();
+                        ctx
+                    })
                 }
                 Detection::Red(_) => None,
             };

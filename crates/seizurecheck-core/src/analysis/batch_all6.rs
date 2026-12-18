@@ -683,6 +683,29 @@ struct All6LumSources<'a> {
     photometers: [Arc<crate::photometry::Photometer>; 2],
     width: usize,
     height: usize,
+    cache: All6LumCache,
+    motion_caches: [crate::flash::balance::MotionCache; 2],
+}
+
+impl All6LumSources<'_> {
+    fn triple(
+        &self,
+        pi: usize,
+        number: FrameNumber,
+        bands: &crate::bands::Bands,
+    ) -> Option<LumTriplePlanes> {
+        self.cache.triple(self, pi, number, bands)
+    }
+
+    fn shift_cache(
+        &self,
+        pi: usize,
+        number: FrameNumber,
+        residual: u32,
+        boxes: crate::flash::balance::Boxes,
+    ) -> Arc<crate::flash::balance::FrameShiftCache> {
+        self.motion_caches[pi].get_or_init(number, residual, boxes)
+    }
 }
 
 #[derive(Default)]
@@ -6744,27 +6767,33 @@ impl Analyzer {
                                         ],
                                         width: self.frame.width,
                                         height: self.frame.height,
+                                        cache: All6LumCache::default(),
+                                        motion_caches: Default::default(),
                                     };
-                                    let lum_cache = All6LumCache::default();
-                                    if let Some((cur, prev, before)) = lum_cache.triple(
-                                        &lum_src,
-                                        det.photometry,
-                                        number,
-                                        &self.bands,
-                                    ) {
+                                    if let Some((cur, prev, before)) =
+                                        lum_src.triple(det.photometry, number, &self.bands)
+                                    {
                                         let packed_src: &[Option<PackedBandBits>] =
                                             if di == plan.turns[0] {
                                                 wcag_packed_all_frames[f].as_slice()
                                             } else {
                                                 reduced_frames[f].packed_last_lum_all[di].as_slice()
                                             };
+                                        let residual = crate::flash::balance::motion_residual(
+                                            det.critical_difference.least_change_cd_m2,
+                                        );
+                                        let shift_cache = lum_src.shift_cache(
+                                            det.photometry,
+                                            number,
+                                            residual,
+                                            self.boxes,
+                                        );
                                         let motion_ctx = crate::flash::balance::MotionContext {
                                             current: &cur,
                                             previous: &prev,
                                             before_previous: &before,
-                                            residual: crate::flash::balance::motion_residual(
-                                                det.critical_difference.least_change_cd_m2,
-                                            ),
+                                            residual,
+                                            shift_cache: Some(&shift_cache),
                                         };
                                         bal.motion = if let Some(pi_ci) = raw_parent_ci {
                                             let child_stage = &self.countings[ci];
@@ -6838,23 +6867,28 @@ impl Analyzer {
                             ],
                             width: self.frame.width,
                             height: self.frame.height,
+                            cache: All6LumCache::default(),
+                            motion_caches: Default::default(),
                         };
-                        let lum_cache = All6LumCache::default();
                         if let Some((cur, prev, before)) =
-                            lum_cache.triple(&lum_src, det.photometry, number, &self.bands)
+                            lum_src.triple(det.photometry, number, &self.bands)
                         {
                             let packed_src: &[Option<PackedBandBits>] = if di == plan.turns[0] {
                                 wcag_packed_all_frames[f].as_slice()
                             } else {
                                 reduced_frames[f].packed_last_lum_all[di].as_slice()
                             };
+                            let residual = crate::flash::balance::motion_residual(
+                                det.critical_difference.least_change_cd_m2,
+                            );
+                            let shift_cache =
+                                lum_src.shift_cache(det.photometry, number, residual, self.boxes);
                             let motion_ctx = crate::flash::balance::MotionContext {
                                 current: &cur,
                                 previous: &prev,
                                 before_previous: &before,
-                                residual: crate::flash::balance::motion_residual(
-                                    det.critical_difference.least_change_cd_m2,
-                                ),
+                                residual,
+                                shift_cache: Some(&shift_cache),
                             };
                             bal.motion = if let Some(pi_ci) = raw_parent_ci {
                                 let child_stage = &self.countings[ci];
@@ -7120,6 +7154,8 @@ impl Analyzer {
             ],
             width: self.frame.width,
             height: self.frame.height,
+            cache: All6LumCache::default(),
+            motion_caches: Default::default(),
         };
         let wcag_motion_cfg: Option<(usize, u32)> = wcag_p1b_ci.and_then(|wci| {
             if let Detection::Luminance(di) = self.countings[wci].detection {
@@ -7639,7 +7675,6 @@ impl Analyzer {
                     snap.area.bounds = bounds;
                 }
             }
-            let fused_lum_cache = All6LumCache::default();
             for (t_idx, task) in fs.tasks.into_iter().enumerate() {
                 if let Some(mut snap) = merged_tasks[t_idx].take() {
                     let mut bal = if snap.box_counts.is_empty() {
@@ -7654,8 +7689,7 @@ impl Analyzer {
                     {
                         let det =
                             &self.detections[super::stages::detection_for(&self.detections, di)];
-                        if let Some((cur, prev, before)) = fused_lum_cache.triple(
-                            &motion_lum_sources,
+                        if let Some((cur, prev, before)) = motion_lum_sources.triple(
                             det.photometry,
                             task.target_frame,
                             &self.bands,
@@ -7665,13 +7699,21 @@ impl Analyzer {
                             } else {
                                 prep.reduced_frames[task.f].packed_last_lum_all[di].as_slice()
                             };
+                            let residual = crate::flash::balance::motion_residual(
+                                det.critical_difference.least_change_cd_m2,
+                            );
+                            let shift_cache = motion_lum_sources.shift_cache(
+                                det.photometry,
+                                task.target_frame,
+                                residual,
+                                self.boxes,
+                            );
                             let motion_ctx = crate::flash::balance::MotionContext {
                                 current: &cur,
                                 previous: &prev,
                                 before_previous: &before,
-                                residual: crate::flash::balance::motion_residual(
-                                    det.critical_difference.least_change_cd_m2,
-                                ),
+                                residual,
+                                shift_cache: Some(&shift_cache),
                             };
                             b.motion = if let Some(pi_ci) = task.parent_ci {
                                 let child_stage = &self.countings[task.ci];
@@ -8449,7 +8491,6 @@ fn run_wcag_stage_p1b(
             let evals = counter_ref.batch_failing_band_eval(6, boxes_val, &queries, bands);
             let mut wo_set: Option<PooledIntegral> = None;
             let mut wo_ct = crate::flash::window::CoarseTiles::default();
-            let lum_cache = All6LumCache::default();
             for (&(f, densest_px, win_bounds), mut ev) in wcag_failing.iter().zip(evals) {
                 let fp = &plan_frames[f];
                 let without_paused_exceeds = if pause_ref[f] < fp.window_from
@@ -8520,8 +8561,9 @@ fn run_wcag_stage_p1b(
                 };
                 if let Some(ref mut bal) = ev.balanced
                     && let Some((src, pi, residual)) = motion_lum
-                    && let Some((cur, prev, before)) = lum_cache.triple(src, pi, fp.number, bands)
+                    && let Some((cur, prev, before)) = src.triple(pi, fp.number, bands)
                 {
+                    let shift_cache = src.shift_cache(pi, fp.number, residual, boxes_val);
                     bal.motion = boxes_val.measure_motion_packed_at_frame(
                         counter_ref,
                         None,
@@ -8535,6 +8577,7 @@ fn run_wcag_stage_p1b(
                             previous: &prev,
                             before_previous: &before,
                             residual,
+                            shift_cache: Some(&shift_cache),
                         },
                         bands,
                     );
@@ -8655,26 +8698,26 @@ fn run_wcag_stage_p1b(
                 };
                 if let Some(ref mut bal) = balanced
                     && let Some((src, pi, residual)) = motion_lum
+                    && let Some((cur, prev, before)) = src.triple(pi, fp.number, bands)
                 {
-                    let lum_cache = All6LumCache::default();
-                    if let Some((cur, prev, before)) = lum_cache.triple(src, pi, fp.number, bands) {
-                        bal.motion = boxes_val.measure_motion_packed_at_frame(
-                            counter_ref,
-                            None,
-                            6,
-                            fp.number,
-                            fp.window_from,
-                            &packed_ref[f],
-                            filt_ref[f].as_deref(),
-                            crate::flash::balance::MotionContext {
-                                current: &cur,
-                                previous: &prev,
-                                before_previous: &before,
-                                residual,
-                            },
-                            bands,
-                        );
-                    }
+                    let shift_cache = src.shift_cache(pi, fp.number, residual, boxes_val);
+                    bal.motion = boxes_val.measure_motion_packed_at_frame(
+                        counter_ref,
+                        None,
+                        6,
+                        fp.number,
+                        fp.window_from,
+                        &packed_ref[f],
+                        filt_ref[f].as_deref(),
+                        crate::flash::balance::MotionContext {
+                            current: &cur,
+                            previous: &prev,
+                            before_previous: &before,
+                            residual,
+                            shift_cache: Some(&shift_cache),
+                        },
+                        bands,
+                    );
                 }
                 resolved_f[f] = (
                     7,
@@ -9319,7 +9362,6 @@ fn run_trace_stage_p1b(
                 .collect();
             let evals = counter_ref.batch_failing_band_eval(6, boxes_val, &queries, bands);
             let mut focus_set: Option<PooledIntegral> = None;
-            let lum_cache = All6LumCache::default();
             for (&d, mut ev) in failing_ds.iter().zip(evals) {
                 let (_, dec) = &decided_list[d];
                 let active7 = active7_d[d];
@@ -9374,8 +9416,9 @@ fn run_trace_stage_p1b(
                 };
                 if let Some(ref mut bal) = ev.balanced
                     && let Some((src, pi, residual)) = motion_lum
-                    && let Some((cur, prev, before)) = lum_cache.triple(src, pi, dec.number, bands)
+                    && let Some((cur, prev, before)) = src.triple(pi, dec.number, bands)
                 {
+                    let shift_cache = src.shift_cache(pi, dec.number, residual, boxes_val);
                     bal.motion = boxes_val.measure_motion_packed_at_frame(
                         counter_ref,
                         None,
@@ -9389,6 +9432,7 @@ fn run_trace_stage_p1b(
                             previous: &prev,
                             before_previous: &before,
                             residual,
+                            shift_cache: Some(&shift_cache),
                         },
                         bands,
                     );
@@ -9409,7 +9453,6 @@ fn run_trace_stage_p1b(
             let active7_ref = &active7_d;
             let pause_ref = &pause_d;
             let need_focus_ref = &need_focus_d;
-            let trace_lum_cache = All6LumCache::default();
             let run_one_trace = |set: &mut crate::flash::window::Integral,
                                  inner_bands: &crate::bands::Bands,
                                  d: usize| {
@@ -9441,9 +9484,9 @@ fn run_trace_stage_p1b(
                 };
                 if let Some(ref mut bal) = balanced
                     && let Some((src, pi, residual)) = motion_lum
-                    && let Some((cur, prev, before)) =
-                        trace_lum_cache.triple(src, pi, dec.number, inner_bands)
+                    && let Some((cur, prev, before)) = src.triple(pi, dec.number, inner_bands)
                 {
+                    let shift_cache = src.shift_cache(pi, dec.number, residual, boxes_val);
                     bal.motion = boxes_val.measure_motion_packed_at_frame(
                         counter_ref,
                         None,
@@ -9457,6 +9500,7 @@ fn run_trace_stage_p1b(
                             previous: &prev,
                             before_previous: &before,
                             residual,
+                            shift_cache: Some(&shift_cache),
                         },
                         inner_bands,
                     );
