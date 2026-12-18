@@ -676,7 +676,14 @@ impl Boxes {
             band_plans.push(std::sync::OnceLock::new());
         }
 
-        self.measure_motion(motion, bands, |tile, visit| {
+        let first_active_band = active_bands.iter().position(|&a| a);
+        let Some(first_b) = first_active_band else {
+            return 0;
+        };
+        let last_b = active_bands.iter().rposition(|&a| a).unwrap_or(first_b);
+        let active_y0 = first_b * band_rows;
+        let active_y1 = ((last_b + 1) * band_rows).min(self.height);
+        self.measure_motion_in_rows(motion, bands, active_y0..active_y1, |tile, visit| {
             let first_band = tile.y0 / band_rows;
             let last_band = (tile.y1 - 1) / band_rows;
             for (band, plan_slot) in band_plans
@@ -887,12 +894,23 @@ impl Boxes {
         bands: &Bands,
         visit_active: impl Fn(Tile, &mut dyn FnMut(usize, usize) -> bool) + Sync,
     ) -> u64 {
+        self.measure_motion_in_rows(motion, bands, 0..self.height, visit_active)
+    }
+
+    fn measure_motion_in_rows(
+        self,
+        motion: MotionContext<'_>,
+        bands: &Bands,
+        active_rows: std::ops::Range<usize>,
+        visit_active: impl Fn(Tile, &mut dyn FnMut(usize, usize) -> bool) + Sync,
+    ) -> u64 {
         let width = self.width;
         let height = self.height;
         let pixels = width * height;
         if motion.current.len() < pixels
             || motion.previous.len() < pixels
             || motion.before_previous.len() < pixels
+            || active_rows.is_empty()
         {
             return 0;
         }
@@ -906,7 +924,9 @@ impl Boxes {
         let residual = u64::from(motion.residual);
         let tile_cols = width.div_ceil(tile_side);
         let tile_rows = height.div_ceil(tile_side);
-        let row_jobs: Vec<usize> = (0..tile_rows).collect();
+        let first_ty = (active_rows.start / tile_side).min(tile_rows);
+        let last_ty = active_rows.end.div_ceil(tile_side).min(tile_rows);
+        let row_jobs: Vec<usize> = (first_ty..last_ty).collect();
 
         // Build or reuse per-tile (min, max) bounds for `current` and `previous`,
         // and short-circuit immediately when the whole frame is disjoint by > residual.
