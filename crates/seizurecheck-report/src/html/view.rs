@@ -707,9 +707,14 @@ pub(crate) fn time_range_note(range: TimeRange) -> String {
 pub(crate) fn time_range_sentences(range: TimeRange) -> [String; 4] {
     [
         format!(
-            "Only part of the file was checked: from {} to {}.",
+            "Only part of the file was checked: from {} to {}{}.",
             format::time(range.from),
-            format::time(range.to)
+            format::time(range.to),
+            if range.ends_at_the_file_end {
+                ", where the file ends"
+            } else {
+                ""
+            }
         ),
         format!(
             "seizurecheck read from {}, so that the flashes and patterns just before the range \
