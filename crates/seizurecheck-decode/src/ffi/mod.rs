@@ -967,7 +967,7 @@ enum PacketRule {
     /// chunk, of four bytes, before their data.
     Png(ColourChunks),
     /// A PNG stream read through FFmpeg's `png_pipe` reader. A second PNG after the first is
-    /// refused with the byte where its signature starts (ADR 0408 in `docs/adr/`; dropping this
+    /// refused with the byte where its signature starts (ADR 0412 in `docs/adr/`; dropping this
     /// variant would judge a file by a picture no viewer shows).
     PngPipe {
         chunks: ColourChunks,

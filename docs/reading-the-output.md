@@ -572,7 +572,7 @@ the byte where the second PNG starts, because a viewer that stops at the first `
 only the first picture. Split such a file at that byte and check each part on its own: with `N` for
 the byte named in the reason, `head -c N file.png > first.png` keeps the first PNG and
 `tail -c +$((N + 1)) file.png > second.png` keeps the second. Why:
-[ADR 0408](adr/0408-a-png-file-that-holds-a-second-png-after-the-first-is-refused.md).
+[ADR 0412](adr/0412-a-png-file-that-holds-a-second-png-after-the-first-is-refused.md).
 
 FFmpeg logs an error for some complete files, which seizurecheck then refuses as damaged. Two of
 them look like a file cut short, and stay refused: a NUT file written without the index at its
