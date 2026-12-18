@@ -1193,6 +1193,24 @@ fn names_the_limit_each_failure_of_the_relaxed_tier_breaks() {
     assert!(html.contains("lasted 2.25 s (the limit is 2 s; more than 2 s fails)"));
 }
 
+/// The count above which the relaxed tier applies fails nothing on its own, so under the tier's
+/// strength or duration limit the measurement names it as that count, as the summary does, and
+/// not as a limit that fails.
+#[test]
+fn names_the_count_that_starts_the_relaxed_tier_in_a_measurement() {
+    let html = nhk_failing_html();
+
+    // The summary row of the first failure, its details, and the duration failure's details.
+    assert_eq!(
+        html.matches("at least 7 transitions in one second (more than 6)")
+            .count(),
+        3
+    );
+    assert!(
+        !html.contains("at least 7 transitions in one second (the limit is 6; more than 6 fails)")
+    );
+}
+
 #[test]
 fn names_the_limit_on_scene_changes_and_the_largest_scene_change() {
     let html = nhk_failing_html();
