@@ -290,9 +290,9 @@ fn check_using(
     let (file_read, notes) = (read.decoded, read.notes);
     let end = file_read.end;
     if let (Some((range, _)), Some(end)) = (limited, end)
-        && let Some(beyond) = time_range::beyond_the_file(range, end)
+        && let Some(reason) = time_range::starts_after_the_file(range, end)
     {
-        return Err(NoVerdict::file(path, beyond));
+        return Err(NoVerdict::file(path, reason));
     }
     analyzer.replay_recent_arc(file_read.last_frame_ends, |position, frame| {
         pictures.capture_arc(position, frame);
@@ -1561,14 +1561,10 @@ impl Decoded {
     }
 
     /// The time range `range`, read with `margins`, as the report states it. Without --to the
-    /// range runs to the end of the file, which decoding then reached.
+    /// range runs to the end of the file, which decoding then reached, and a --to after that
+    /// end is stated as the end.
     fn stated(&self, range: TimeRange, margins: Margins) -> report::TimeRange {
-        time_range::stated(
-            range,
-            margins,
-            self.read_from,
-            self.end.unwrap_or(Seconds::ZERO),
-        )
+        time_range::stated(range, margins, self.read_from, self.end)
     }
 }
 

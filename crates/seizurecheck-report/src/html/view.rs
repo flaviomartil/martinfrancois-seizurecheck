@@ -450,6 +450,9 @@ fn notes(rule_set: &RuleSetResult) -> Vec<&'static str> {
     if !rule_set.pattern_rule {
         notes.push("The text has no pattern rule, so this verdict says nothing about patterns.");
     }
+    if rule_set.id == "wcag-2-3-1" {
+        notes.push("Success Criterion 2.3.1, Level A. 2.3.2 and 2.2.2 are not checked.");
+    }
     notes.extend(verdict_under_lenient_readings(rule_set));
     notes
 }
@@ -469,7 +472,7 @@ fn summary_row(rule_set: &RuleSetResult) -> SummaryRow {
                 first
                     .measurements
                     .iter()
-                    .map(measurement)
+                    .map(|measurement| measurement_against(measurement, Some(&first.limit)))
                     .collect::<Vec<_>>()
                     .join(", "),
                 failure_area(first),
@@ -571,6 +574,14 @@ pub(crate) const RECOMMENDATION: &str =
     "The clause is a recommendation; seizurecheck reports a pattern over its limits as a failure.";
 
 pub(crate) fn measurement(measurement: &Measurement) -> String {
+    measurement_against(measurement, None)
+}
+
+/// A measurement against its limit, and the limit the failure broke where the caller knows it.
+/// Under the strength or the duration limit of a relaxed tier the transitions count is the one
+/// above which the tier applies, which no count limit of its own caps, so it reads
+/// "(more than 6)": above 6 the tier applies, and the strength or the duration decides.
+fn measurement_against(measurement: &Measurement, broken: Option<&Limit>) -> String {
     let (measured, limit) = format::against(
         measurement.measured.value(),
         measurement.limit.value(),
@@ -582,10 +593,15 @@ pub(crate) fn measurement(measurement: &Measurement) -> String {
         measured
     };
     match measurement.quantity {
-        Quantity::TransitionsInOneSecond => format!(
-            "{measured} transitions in one second ({})",
-            format::limit(measurement.comparison, &limit)
-        ),
+        Quantity::TransitionsInOneSecond => {
+            let against = match broken {
+                Some(Limit::RelaxedStrength { .. } | Limit::RelaxedDuration { .. }) => {
+                    format::failing(measurement.comparison, &limit)
+                }
+                _ => format::limit(measurement.comparison, &limit),
+            };
+            format!("{measured} transitions in one second ({against})")
+        }
         Quantity::SceneChangesInOneSecond => format!(
             "{measured} scene changes in one second ({})",
             format::limit(measurement.comparison, &limit)
@@ -691,9 +707,14 @@ pub(crate) fn time_range_note(range: TimeRange) -> String {
 pub(crate) fn time_range_sentences(range: TimeRange) -> [String; 4] {
     [
         format!(
-            "Only part of the file was checked: from {} to {}.",
+            "Only part of the file was checked: from {} to {}{}.",
             format::time(range.from),
-            format::time(range.to)
+            format::time(range.to),
+            if range.ends_at_the_file_end {
+                ", where the file ends"
+            } else {
+                ""
+            }
         ),
         format!(
             "seizurecheck read from {}, so that the flashes and patterns just before the range \
@@ -943,7 +964,11 @@ fn failure_view(
         found_in: failure.found_in.map(found_in),
         recommendation: failure.recommendation_in_words(),
         limit: limit(failure),
-        measurements: failure.measurements.iter().map(measurement).collect(),
+        measurements: failure
+            .measurements
+            .iter()
+            .map(|measurement| measurement_against(measurement, Some(&failure.limit)))
+            .collect(),
         area: labelled_area(failure),
         found: failure.pattern_found_in_words(),
         lenient: lenient_readings(failure, &rule_set.interpretations),
