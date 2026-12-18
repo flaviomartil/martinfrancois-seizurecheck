@@ -651,6 +651,11 @@ impl Boxes {
         motion: MotionContext<'_>,
         bands: &Bands,
     ) -> u64 {
+        if let Some(cache) = motion.shift_cache
+            && cache.global_disjoint.get() == Some(&true)
+        {
+            return 0;
+        }
         let words_per_row = self.width.div_ceil(64);
         let width_aligned = self.width.is_multiple_of(64);
         let blocks_per_row = self.width / 64;
@@ -666,17 +671,15 @@ impl Boxes {
                         || parent.is_some_and(|(p, _)| p.band_newest_at(band, place) >= target_wf))
             })
             .collect();
-        let band_plans: Vec<_> = (0..num_bands)
-            .map(|band| {
-                (width_aligned && active_bands[band])
-                    .then(|| counter.build_band_delta_plans(parent, band, target_frame, target_wf))
-            })
-            .collect();
+        let mut band_plans = Vec::with_capacity(num_bands);
+        for _ in 0..num_bands {
+            band_plans.push(std::sync::OnceLock::new());
+        }
 
         self.measure_motion(motion, bands, |tile, visit| {
             let first_band = tile.y0 / band_rows;
             let last_band = (tile.y1 - 1) / band_rows;
-            for (band, delta_plan_opt) in band_plans
+            for (band, plan_slot) in band_plans
                 .iter()
                 .enumerate()
                 .take(last_band + 1)
@@ -697,7 +700,9 @@ impl Boxes {
                 let w0 = tile.x0 / 64;
                 let w1 = (tile.x1 - 1) / 64;
                 if width_aligned {
-                    let delta_plans = delta_plan_opt.as_ref().expect("built for active band");
+                    let delta_plans = plan_slot.get_or_init(|| {
+                        counter.build_band_delta_plans(parent, band, target_frame, target_wf)
+                    });
                     for y in y_start..y_end {
                         let local_row = y - band_y0;
                         let w_base = local_row * words_per_row;
@@ -907,16 +912,19 @@ impl Boxes {
         // and short-circuit immediately when the whole frame is disjoint by > residual.
         let owned_bounds;
         let (cur_bounds, prev_bounds) = if let Some(cache) = motion.shift_cache {
-            let pair = cache.bounds.get_or_init(|| {
-                build_tile_bounds(
+            let pair = if let Some(existing) = cache.bounds.get() {
+                existing
+            } else {
+                let computed = build_tile_bounds(
                     motion.current,
                     motion.previous,
                     width,
                     height,
                     tile_side,
                     bands,
-                )
-            });
+                );
+                cache.bounds.get_or_init(|| computed)
+            };
             (&pair.0, &pair.1)
         } else {
             owned_bounds = build_tile_bounds(

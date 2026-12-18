@@ -744,7 +744,59 @@ impl All6LumCache {
                 .map(|(_, f)| f.as_ref())?
         };
         let width = src.width;
-        let pixels = width * src.height;
+        let height = src.height;
+        let pixels = width * height;
+        let other = 1 - pi;
+        let need_other = src.pre_lum[other].iter().all(|(n, _)| *n != num)
+            && !self
+                .planes
+                .lock()
+                .expect("lum cache lock")
+                .contains_key(&(other, num));
+        let phot0 = &src.photometers[0];
+        let phot1 = &src.photometers[1];
+        if need_other {
+            // Decode YCbCr -> RGB once per frame and populate both photometries together.
+            let band_rows = crate::bands::BAND_ROWS;
+            let num_bands = height.div_ceil(band_rows);
+            let jobs: Vec<usize> = (0..num_bands).collect();
+            let band_pairs: Vec<(Vec<u32>, Vec<u32>)> = bands.run(jobs, |b| {
+                let y0 = b * band_rows;
+                let y1 = (y0 + band_rows).min(height);
+                let band_h = y1 - y0;
+                let mut first_plane = vec![0_u32; band_h * width];
+                let mut second_plane = vec![0_u32; band_h * width];
+                let mut rgb = vec![[0_u8; 3]; width];
+                for local_row in 0..band_h {
+                    crate::conversion::rgb_row_into(frame, y0 + local_row, &mut rgb);
+                    let first_dst = &mut first_plane[local_row * width..(local_row + 1) * width];
+                    let second_dst = &mut second_plane[local_row * width..(local_row + 1) * width];
+                    for ((code, first_val), second_val) in rgb
+                        .iter()
+                        .zip(first_dst.iter_mut())
+                        .zip(second_dst.iter_mut())
+                    {
+                        *first_val = phot0.luminance_u8(*code);
+                        *second_val = phot1.luminance_u8(*code);
+                    }
+                }
+                (first_plane, second_plane)
+            });
+            let mut lum0 = Vec::with_capacity(pixels);
+            let mut lum1 = Vec::with_capacity(pixels);
+            for (b0, b1) in band_pairs {
+                lum0.extend_from_slice(&b0);
+                lum1.extend_from_slice(&b1);
+            }
+            let arc0 = Arc::new(lum0);
+            let arc1 = Arc::new(lum1);
+            {
+                let mut map = self.planes.lock().expect("lum cache lock");
+                map.insert((0, num), Arc::clone(&arc0));
+                map.insert((1, num), Arc::clone(&arc1));
+            }
+            return Some(if pi == 0 { arc0 } else { arc1 });
+        }
         let photometer = &src.photometers[pi];
         let mut lum = vec![0_u32; pixels];
         bands.map(&mut lum, |first, band| {
@@ -7021,8 +7073,6 @@ impl Analyzer {
             precomputed_all6.push(frame_pre);
         }
 
-        let has_fused_balance = fused_tasks.iter().any(|t| t.balance_di.is_some());
-        let can_overlap_next = can_overlap_next && !has_fused_balance;
         let fused_snaps =
             (!fused_tasks.is_empty() || !bounds_jobs.is_empty()).then_some(All6FusedSnapsPlan {
                 tasks: fused_tasks,
