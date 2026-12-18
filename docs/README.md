@@ -78,6 +78,8 @@ UNVERIFIED marks.
   interpretation, analytic error bound and a standalone table-certificate generator
 - [Linear transfer](research/linear-transfer.md): why the linear tag alone does not establish a
   display-light model
+- [The colour tags issue 15 still refuses](research/remaining-colour-refusals.md): each remaining
+  primaries, transfer and matrix code with the clause that defines it and why it has no verdict
 - [Red flash definitions](research/red-flash-definitions.md): how standards and tools define a red
   flash
 - [Flash measurement details](research/flash-measurement-details.md): what the standards leave open
@@ -443,6 +445,8 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 The program:
 
 - [ADR 0013](adr/0013-command-line-program-with-a-library.md): a command-line program with a library inside
+- [ADR 0406](adr/0406-the-library-crates-are-not-published-before-1-0-0.md): the library crates
+  are not published before 1.0.0 and have no stability promise
 - [ADR 0027](adr/0027-command-defaults-exit-codes-and-report.md): default checks, exit codes and the report,
   narrowed by ADR 0356
 - [ADR 0028](adr/0028-html-report-follows-the-owners-ui-standards.md): the HTML report's contrast and themes
