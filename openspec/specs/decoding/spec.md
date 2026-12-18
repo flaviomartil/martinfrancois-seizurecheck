@@ -802,10 +802,10 @@ undamaged. ADR 0080 and ADR 0202 in `docs/adr/` name the cases.
 ### Requirement: A hole in display order near the end of a stream that states no length
 
 The decoder SHALL note that a file states no length: an elementary stream, an MPEG transport or
-program stream, or an AVI, IVF, FLV or ASF file whose writer left it out. For an H.264, HEVC or
-MPEG video stream of such a file decoded to its end, it SHALL also note how many pictures a hole
-in display order near the end leaves out, where its steps are even everywhere else. ADR 0217
-and ADR 0222 in `docs/adr/` say why.
+program stream, a raw DV file, or an AVI, IVF, FLV or ASF file whose writer left it out. For an
+H.264, HEVC or MPEG video stream of such a file decoded to its end, it SHALL also note how many
+pictures a hole in display order near the end leaves out, where its steps are even everywhere
+else. ADR 0217 and ADR 0222 in `docs/adr/` say why.
 
 #### Scenario: A stream cut after a picture shown later
 
@@ -818,6 +818,11 @@ and ADR 0222 in `docs/adr/` say why.
 
 - **WHEN** the same streams are decoded whole
 - **THEN** the decoder notes that the file states no length, and no hole
+
+#### Scenario: A raw DV file
+
+- **WHEN** a raw DV file is decoded
+- **THEN** the decoder notes that the file states no length
 
 #### Scenario: A format that states its length
 
@@ -866,6 +871,18 @@ give its caller the list.
 
 - **WHEN** a PNG, a JPEG or a WebP file with one picture is decoded
 - **THEN** one frame is yielded and the file is not reported as an animated image
+
+### Requirement: DV in raw DV, MOV and AVI
+
+The decoder SHALL read DV25 in 4:2:0 from a raw DV file, from MOV and from AVI, and DVCPRO50 in
+4:2:2 and DVCPRO HD at 1280 by 1080 in 4:2:2 from MOV and from AVI.
+
+#### Scenario: The DV formats in each container
+
+- **WHEN** a frame of DV25 PAL is decoded from a raw DV, a MOV or an AVI file, or a frame of
+  DVCPRO50 or of DVCPRO HD 1080 from a MOV or an AVI file
+- **THEN** the file reports its container, the codec `dvvideo`, its pixel format and its size, and
+  yields its frame
 
 ### Requirement: One video stream
 
@@ -3555,3 +3572,22 @@ what and, for a box, give its byte. Why:
   first 10 pictures before the fragments is decoded, or the intact first track of
   `damaged-sample-table-of-second-video-track-timing-9-of-10-pictures.mp4`
 - **THEN** it yields every picture and no error
+
+### Requirement: A PNG file that holds a second PNG after the first
+
+The decoder SHALL refuse a still PNG file read through FFmpeg's `png_pipe` reader when a second PNG starts after the first picture, naming the byte where it starts. This is an interpretation, settled in ADR 0412. Animated PNG files read through the `apng` reader SHALL NOT be refused for bytes after the first `IEND` chunk.
+
+#### Scenario: A second PNG after the first
+
+- **WHEN** `still-written-twice.png`, the still PNG fixture written twice into one file, is decoded
+- **THEN** one frame is yielded and decoding ends with the reason "a second PNG starts at byte 134"
+
+#### Scenario: A single PNG is unchanged
+
+- **WHEN** `still.png`, a PNG file with one picture, is decoded
+- **THEN** one frame is yielded and no error ends decoding
+
+#### Scenario: An animated PNG is unchanged
+
+- **WHEN** `apng-rgb-8.apng` is decoded once
+- **THEN** every frame is yielded without an error refusing a second PNG

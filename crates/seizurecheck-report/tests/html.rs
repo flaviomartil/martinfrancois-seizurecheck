@@ -68,6 +68,7 @@ fn is_one_file_that_loads_nothing() {
                 || source.starts_with(
                     "https://github.com/martinfrancois/seizurecheck/blob/main/docs/adr/"
                 )
+                || source.starts_with(FIXING_A_FAILURE)
                 || source == WHAT_A_PASS_DOES_NOT_COVER,
             "unexpected address {source}"
         );
@@ -766,6 +767,30 @@ fn says_how_each_verdict_measured_the_light() {
 const WHAT_A_PASS_DOES_NOT_COVER: &str =
     "https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md";
 
+/// Where a test build links the page that says what to change.
+const FIXING_A_FAILURE: &str =
+    "https://github.com/martinfrancois/seizurecheck/blob/main/docs/fixing-a-failure.md";
+
+#[test]
+fn links_each_failure_and_warning_to_its_section_of_the_fixing_page() {
+    let html = html();
+
+    // The example has a luminance flash failure, a red flash failure, a relaxed-tier warning and
+    // a patterns-that-add-up warning.
+    for (anchor, label) in [
+        ("luminance-flashes", "luminance flashes"),
+        ("red-flashes", "red flashes"),
+        ("relaxed-tier", "the relaxed tier"),
+        ("patterns-that-add-up", "patterns that add up"),
+    ] {
+        let url = format!("{FIXING_A_FAILURE}#{anchor}");
+        assert!(
+            html.contains(&format!("<a href=\"{url}\">How to fix it: {label}</a>")),
+            "no link to {url}"
+        );
+    }
+}
+
 #[test]
 fn says_what_seizurecheck_does_not_check_yet_and_links_what_a_pass_does_not_cover() {
     let passing = Report::new(
@@ -921,6 +946,18 @@ fn says_when_a_text_has_no_pattern_rule() {
 
     assert_eq!(
         html.matches("The text has no pattern rule, so this verdict says nothing about patterns.")
+            .count(),
+        2,
+        "once in the summary and once in the section of WCAG 2.3.1"
+    );
+}
+
+#[test]
+fn says_that_wcag_2_3_1_is_level_a_and_which_criteria_are_not_checked() {
+    let html = html();
+
+    assert_eq!(
+        html.matches("Success Criterion 2.3.1, Level A. 2.3.2 and 2.2.2 are not checked.")
             .count(),
         2,
         "once in the summary and once in the section of WCAG 2.3.1"
@@ -1191,6 +1228,24 @@ fn names_the_limit_each_failure_of_the_relaxed_tier_breaks() {
         html.contains("Limit: the duration of the relaxed tier, flashing from 0:00.50 to 0:02.75")
     );
     assert!(html.contains("lasted 2.25 s (the limit is 2 s; more than 2 s fails)"));
+}
+
+/// The count above which the relaxed tier applies fails nothing on its own, so under the tier's
+/// strength or duration limit the measurement names it as that count, as the summary does, and
+/// not as a limit that fails.
+#[test]
+fn names_the_count_that_starts_the_relaxed_tier_in_a_measurement() {
+    let html = nhk_failing_html();
+
+    // The summary row of the first failure, its details, and the duration failure's details.
+    assert_eq!(
+        html.matches("at least 7 transitions in one second (more than 6)")
+            .count(),
+        3
+    );
+    assert!(
+        !html.contains("at least 7 transitions in one second (the limit is 6; more than 6 fails)")
+    );
 }
 
 #[test]

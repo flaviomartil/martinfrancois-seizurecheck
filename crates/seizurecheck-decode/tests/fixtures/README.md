@@ -240,9 +240,12 @@ It works in three steps:
    `unproven-` files that name a range comment join a narrow-range Motion JPEG stream, whose
    pictures carry the comment `CS=ITU601`, and a full-range one, in both orders. The
    `colour-description-twice` files, `colour-chunks-twice.mkv` and `range-comment-twice.avi` join
-   two streams whose headers describe the colours alike. The files named `h264-in-mxf-` and
-   `avc-intra-`, the two `h264-long-gop` files and three `unproven-` files test the sequence
-   parameter set FFmpeg makes up for an H.264 stream in MXF or MOV that is 1920, 1440, 1280 or
+   two streams whose headers describe the colours alike. `still-written-twice.png` is
+   `still.png` written twice into one file, so a second PNG starts at byte 134, the first
+   file's length.
+   The files named `h264-in-mxf-` and `avc-intra-`, the two `h264-long-gop` files and three
+   `unproven-` files test the sequence parameter set FFmpeg makes up for an H.264 stream in MXF
+   or MOV that is 1920, 1440, 1280 or
    960 pixels wide, which states the full range and BT.709. The six `h264-in-mxf-` files are
    lossless streams of the test picture at 32 lines, one for each made-up set, with sets of
    their own that state the narrow range. `h264-long-gop.mxf` has P and B frames at 1920 by 1080,
@@ -584,6 +587,24 @@ the new table for `digests.txt`. Before you replace the table, read `git diff --
 `media/`: a file you did not mean to change must be byte for byte the same, and its digest too.
 A digest that changes without its file changing means the decoder changed, and that needs its
 own explanation in the pull request.
+
+## DV, DVCPRO50 and DVCPRO HD
+
+The seven `dv*` files hold one frame each of the test picture, scaled up to the sizes DV allows:
+DV25 PAL at 720 by 576 in 4:2:0 as raw DV and in MOV and AVI, DVCPRO50 at the same size in 4:2:2,
+and DVCPRO HD at 1280 by 1080 in 4:2:2, each in MOV and AVI. A DV frame has a fixed size for its
+format, so they are 144 to 486 kB. FFmpeg 8.1.4 encoded them, because the Alpine repository no longer offers the
+8.1.3 that `generate.sh` pins. Run with 8.1.4, the script writes every other committed file byte
+for byte except the four MP4 files named under "Interlaced files measured as frames and as fields".
+
+## DNxHD, DNxHR, 3GP and M2TS
+
+`dnxhd-720.mov` holds one DNxHD frame at 1280 by 720, and `dnxhr-lb.mov` three DNxHR LB frames
+at 256 by 120, the smallest size DNxHR takes. `mpeg4.3gp`
+holds MPEG-4 Part 2 in a 3GP file, and `h264.m2ts` H.264 in a transport stream of 192-byte
+packets, as Blu-ray and AVCHD write. FFmpeg 8.1.4 encoded the four, for the reason given under
+"DV, DVCPRO50 and DVCPRO HD". `every_format_and_codec_under_what_it_reads_is_read` decodes them
+with one fixture for each format and codec the README names.
 
 ## Same-length FLV damage
 

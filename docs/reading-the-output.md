@@ -163,6 +163,9 @@ A failure of ISO 9241-391:2016 5.3 says in the reports that the clause is a reco
 seizurecheck reports a pattern over its limits there as a failure all the same. A pattern failure
 also gives in the reports the period of its stripes and when the pattern came on screen.
 
+What to change in the video so a failure or warning goes away is on
+[Fixing a failure](fixing-a-failure.md), with one section per kind.
+
 A warning never changes a verdict. It marks something a reader should look at: extended flashing
 under ITU-R BT.1702-3, Ofcom and ISO 9241-391 (frames near the limit that fill at least 80% of a
 five-second span), flashing under the NHK/JBA guideline that stays within the limits only under
@@ -243,6 +246,9 @@ The summary gives the share in one sentence under the failure:
 made them, real if an area flashes; they count as flashing either way, and the report's stills
 show which
 ```
+
+Without an HTML report, as with `--no-html`, there are no stills to open, and the sentence ends
+instead with `run again with --html PATH to write the report whose stills show which`.
 
 To judge such a failure, open the HTML report and look at the still frames of the failure. If the
 picture only moves between them, as a pan or scrolling text does, and no part of it turns bright
@@ -443,7 +449,8 @@ the summary says the fields were not measured.
 `--from TIME` and `--to TIME` check only the part of the file between the two times, counted
 from its first frame and both included. A time is seconds, such as `90` or `90.5`, minutes and
 seconds, such as `1:30.5`, or hours, minutes and seconds, such as `1:01:30`. Either option can be
-left out: `--from 5:00` checks from 5 minutes to the end, `--to 30` the first 30 seconds. A frame
+left out: `--from 5:00` checks from 5 minutes to the end, `--to 30` the first 30 seconds. A `--to`
+after the end of the file checks to the end, and the summary says where the file ends. A frame
 counts as inside the range by the time it starts, the time the reports give it.
 
 ```sh
@@ -455,27 +462,34 @@ the rest of the file: a file whose range passes can fail elsewhere. The summary 
 after its first line, the HTML report near its top, and the JSON report in its `time_range`, which is null
 for a check of the whole file.
 
-seizurecheck reads a little more than the range: a margin before it, so that the flashes and patterns
-just before the range count, and for the Trace Center proposal 20 ms after it. The margin before is
-the longest that one of the rule sets you check looks back. Each looks back over the second in which
-it counts transitions, the second for which a pixel keeps the direction of its last transition, and
-the time a transition at its start looks back over. ISO 9241-391 adds the time within which fast
-flashes merge, and the Trace Center proposal the 20 ms within which changes must be in step. The
-NHK/JBA guideline adds the longest flashing its relaxed tier allows and one more second. ITU-R
-BT.1702-3, Ofcom and ISO 9241-391 add the five seconds their extended-flashing warning looks back
-over, which makes theirs the longest. The JSON report gives both margins in its `time_range`, and
-the summary and the HTML report say where the reading began. Nothing found in a margin is reported.
-A failure or a warning that goes on across an edge of the range is reported for the part inside it.
-seizurecheck decides whether a pattern draws a warning over every frame it read. A pattern that began in
-the margin can therefore draw a warning for its part inside the range.
+Under WCAG 2.3.1 and the four broadcast rule sets (ISO 9241-391, ITU-R BT.1702-3, Ofcom and
+NHK/JBA), seizurecheck analyses every frame from the start of the file up to the end of the range,
+and so does every check that includes one of them, the default among them. A transition in these
+rule sets can start at a turning point of any age, so a flash in the range is counted as it is in a
+check of the whole file only when the frames from the start are analysed. A check of a range late in
+a long file therefore takes about as long as decoding and analysing the file up to the end of that
+range.
 
-The verdict for a range is the verdict a video would get that holds only the frames seizurecheck read,
-from the start of the margin before to the end of the margin after. The margin before is long
-enough for a flash in the range to count as it does in a check of the whole file. A count looks
-back one second, and each change in that second looks back one more second, to see whether it
-continues a change in the same direction. seizurecheck forgets a pixel's last change after that
-second, so nothing older than the margin decides a flash. A flash failure in the range is then
-the one a check of the whole file reports on the same frames.
+Only the Trace Center 2024 proposal on its own can start later than the file's start: it reads a
+margin before the range, so that the flashes just before it count. Any check that includes the Trace
+Center proposal, as the default does, also reads up to 20 ms after the range. The margin before is
+the longest that the Trace Center proposal looks back. It looks back over the second in which it
+counts transitions, the second for which a pixel keeps the direction of its last transition, the
+time a transition at its start looks back over, the 15 ms within which fast flashes merge, and the
+20 ms within which changes must be in step. The JSON report gives both margins in its `time_range`,
+and the summary and the HTML report say where the reading began. When the reading began at the
+file's start, `margin_before` reaches back to the first frame. Nothing found before the range is
+reported. A failure or a warning that goes on across an edge of the range is reported for the part
+inside it. seizurecheck decides whether a pattern draws a warning over every frame it read. A
+pattern that began before the range can therefore draw a warning for its part inside the range.
+
+The verdict for a range is the verdict a video would get that holds only the frames seizurecheck
+read, from where the reading began to the end of the margin after. For the Trace Center proposal on
+its own, the margin before is long enough for a flash in the range to count as it does in a check
+of the whole file: a count looks back one second, and each change in that second looks back one
+more second to see whether it continues a change in the same direction. seizurecheck forgets a
+pixel's last change after that second, so nothing older than that margin decides a flash under that
+rule set.
 
 A check of the whole file can still give another result at an edge of the range. A failure that
 goes on across an edge is reported for the part inside, with its area taken over those frames. A
@@ -484,19 +498,18 @@ the range is not in the range's report. A
 pattern that appears less than 0.5 s before the end of the frames seizurecheck read can get a
 short-pattern warning in the range, where the whole file shows it for longer and fails it after
 the range. An uncounted pattern that appears there gets no warning in the range, where the whole
-file warns once it has lasted 0.5 s. The margin before is the widest any rule set you check needs,
-so seizurecheck reads more when you check other rule sets with it, and a pattern warning at the start
-of the range can change with that.
+file warns once it has lasted 0.5 s.
 
 On the real footage, each of 26 ranges reports the failures and warnings the whole file has on
 its frames, see `docs/reference-set/real-footage.md`. To know the file's verdict, check the whole
 file.
 
-The frames before the range are decoded and skipped, so a check of a range near the end of a long
-file still takes the time to decode the file up to there. Decoding stops after the margin and the
-few frames the decoder reads ahead, so seizurecheck does not see damage later in the file, and the
-JSON report gives no duration for the file. A range that ends where it starts or before, or that
-starts or ends after the end of the file, gets no verdict and exit code 2.
+Under the Trace Center proposal on its own, the frames before the margin are decoded and skipped, so
+a check of a range near the end of a long file still takes the time to decode the file up to there.
+Whatever the rule sets, decoding stops after the range, any margin after it and the few frames the
+decoder reads ahead, so seizurecheck does not see damage later in the file, and the JSON report
+gives no duration for the file. A range that ends where it starts or before, or that starts at or
+after the end of the file, gets no verdict and exit code 2.
 
 ## How many threads the analysis takes
 
@@ -547,14 +560,14 @@ frames of the rate, or as often by two frames or more as by one, get no note, an
 animated image. Why:
 [ADR 0206](adr/0206-frame-slots-that-hold-no-frame-are-named-in-the-report.md).
 
-An elementary stream, such as a bare `.h264`, `.hevc`, `.obu` or `.m2v` file, and an MPEG
-transport or program stream state neither the length of the video nor its number of frames. For
-such a file the summary and the HTML report say that a file cut at a frame boundary looks
-complete, and the JSON report gives `video.unstated_length`. Where an H.264, HEVC, MPEG-1 or
-MPEG-2 video stream with B pictures was cut after a picture coded ahead of pictures shown before
-it, the order its pictures are shown in has a hole near the end, and the sentence says how many
-frames the hole leaves out, as `video.unstated_length.missing_at_the_end` does. The verdicts stay
-as they are: they are those of the frames a player shows. Why:
+An elementary stream, such as a bare `.h264`, `.hevc`, `.obu` or `.m2v` file, an MPEG transport or
+program stream and a raw DV file state neither the length of the video nor its number of frames.
+For such a file the summary and the HTML report say that a file cut at a frame boundary looks
+complete, and the JSON report gives `video.unstated_length`. Where an H.264, HEVC, MPEG-1 or MPEG-2
+video stream with B pictures was cut after a picture coded ahead of pictures shown before it, the
+order its pictures are shown in has a hole near the end, and the sentence says how many frames the
+hole leaves out, as `video.unstated_length.missing_at_the_end` does. The verdicts stay as they are:
+they are those of the frames a player shows. Why:
 [ADR 0217](adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md).
 
 AVI, IVF, FLV, ASF, Ogg and NUT files state how long the whole file is: an index and a frame
@@ -567,6 +580,12 @@ elementary stream. Why:
 A GIF file ends with a trailer and an APNG file with an `IEND` chunk, and seizurecheck refuses one
 that ends without it as damaged. Why:
 [ADR 0304](adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md).
+A still PNG file that holds a second PNG after the first one's `IEND` chunk is refused too, with
+the byte where the second PNG starts, because a viewer that stops at the first `IEND` chunk shows
+only the first picture. Split such a file at that byte and check each part on its own: with `N` for
+the byte named in the reason, `head -c N file.png > first.png` keeps the first PNG and
+`tail -c +$((N + 1)) file.png > second.png` keeps the second. Why:
+[ADR 0412](adr/0412-a-png-file-that-holds-a-second-png-after-the-first-is-refused.md).
 
 FFmpeg logs an error for some complete files, which seizurecheck then refuses as damaged. Two of
 them look like a file cut short, and stay refused: a NUT file written without the index at its

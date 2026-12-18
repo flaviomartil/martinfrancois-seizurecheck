@@ -68,7 +68,7 @@ unsafe extern "C" {}
 /// concatenation script, numbered picture files. An untrusted file must not make seizurecheck open
 /// files nobody named, so the list holds only containers that carry their video themselves.
 /// Why: `docs/adr/0079-only-listed-containers-are-opened.md`.
-pub(crate) const CONTAINERS: [&str; 23] = [
+pub(crate) const CONTAINERS: [&str; 24] = [
     "mov",
     "matroska",
     "webm",
@@ -85,6 +85,7 @@ pub(crate) const CONTAINERS: [&str; 23] = [
     "flv",
     "asf",
     "mxf",
+    "dv",
     "ogg",
     "gif",
     "apng",
@@ -100,10 +101,10 @@ pub(crate) const CONTAINERS: [&str; 23] = [
 const TIMED_BY_THE_FRAME_RATE: [&str; 3] = ["h264", "hevc", "obu"];
 
 /// FFmpeg's names for the readers of formats that state neither the length of the video nor its
-/// number of frames: elementary streams, and MPEG transport and program streams. A file of
-/// these cut at a frame boundary reads as a complete, shorter video. Why:
+/// number of frames: elementary streams, MPEG transport and program streams, and raw DV. A file
+/// of these cut at a frame boundary reads as a complete, shorter video. Why:
 /// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.
-const LENGTH_UNSTATED: [&str; 7] = [
+const LENGTH_UNSTATED: [&str; 8] = [
     "h264",
     "hevc",
     "obu",
@@ -111,6 +112,7 @@ const LENGTH_UNSTATED: [&str; 7] = [
     MPEG4_ELEMENTARY_STREAM,
     "mpegts",
     "mpeg",
+    "dv",
 ];
 
 /// FFmpeg's name for the reader of MPEG-4 Part 2 elementary streams, whose pictures state their
@@ -966,6 +968,13 @@ enum PacketRule {
     /// The pictures of a PNG stream must have the same colour chunks, and at most one `gAMA`
     /// chunk, of four bytes, before their data.
     Png(ColourChunks),
+    /// A PNG stream read through FFmpeg's `png_pipe` reader. A second PNG after the first is
+    /// refused with the byte where its signature starts (ADR 0412 in `docs/adr/`; dropping this
+    /// variant would judge a file by a picture no viewer shows).
+    PngPipe {
+        chunks: ColourChunks,
+        next_byte: u64,
+    },
     /// An animated PNG must have at most one `gAMA` chunk, of four bytes, before the data of
     /// its first frame.
     Apng(AnimationGamma),
@@ -1109,6 +1118,10 @@ impl Source {
             codec::Id::HEVC => PacketRule::Hevc(hevc::ColourDescriptions::new(&configuration)),
             codec::Id::AV1 => PacketRule::Av1(av1::ColourDescriptions::new(&configuration)),
             codec::Id::MPEG4 => PacketRule::Mpeg4(mpeg4::ColourDescriptions::new(&configuration)),
+            codec::Id::PNG if facts.container == "png_pipe" => PacketRule::PngPipe {
+                chunks: ColourChunks::default(),
+                next_byte: 0,
+            },
             codec::Id::PNG => PacketRule::Png(ColourChunks::default()),
             codec::Id::APNG => PacketRule::Apng(AnimationGamma::new(&configuration)),
             codec::Id::MJPEG => PacketRule::Mjpeg(RangeComments::default()),
@@ -1938,6 +1951,19 @@ impl Source {
                 .packet(data)
                 .map_err(|mixed| mixed.to_string())
                 .and_then(|()| one_gamma(chunks.gamma())),
+            PacketRule::PngPipe { chunks, next_byte } => {
+                if chunks.saw_picture() && crate::png::starts_with_signature(data) {
+                    return Err(PacketFault::NotRead(format!(
+                        "a second PNG starts at byte {next_byte}"
+                    )));
+                }
+                let size = u64::try_from(data.len()).unwrap_or(u64::MAX);
+                *next_byte = next_byte.saturating_add(size);
+                chunks
+                    .packet(data)
+                    .map_err(|mixed| mixed.to_string())
+                    .and_then(|()| one_gamma(chunks.gamma()))
+            }
             PacketRule::Apng(gamma) => one_gamma(gamma.packet(data)),
             PacketRule::Mjpeg(comments) => comments.packet(data).map_err(|mixed| mixed.to_string()),
             PacketRule::Theora => theora_frame_packet(data),
@@ -2057,7 +2083,7 @@ impl Source {
             return None;
         }
         let stated = match &self.packet_rule {
-            PacketRule::Png(chunks) => chunks.gamma(),
+            PacketRule::Png(chunks) | PacketRule::PngPipe { chunks, .. } => chunks.gamma(),
             PacketRule::Apng(gamma) => gamma.gamma(),
             _ => Ok(None),
         };

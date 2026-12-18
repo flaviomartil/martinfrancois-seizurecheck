@@ -91,6 +91,9 @@ Before you rely on a result:
 - **A pass is no promise.** A pass means the video meets that standard's limits as seizurecheck
   measures them. Some people react to video that passes every standard.
   [What a pass does not cover](docs/what-a-pass-does-not-cover.md) lists the known gaps.
+- **A failure comes with advice.** [Fixing a failure](docs/fixing-a-failure.md) says what to change
+  for each kind of failure and warning, and the HTML report links each one to its section. Check
+  the changed file again: it needs a new check.
 
 [Choosing a tool](#choosing-a-tool) · [Get started](#get-started) · [Usage](#usage) ·
 [What it checks](#what-it-checks) · [Status](#status) · [Licence](#licence) ·
@@ -99,8 +102,7 @@ Before you rely on a result:
 ## Choosing a tool
 
 Each cell about another tool comes from that tool's own pages and repository, checked on
-2026-12-09, and "Open source" also from a search of GitHub and GitLab; "?" means the pages do not
-say. The [sources](docs/research/existing-tools.md#what-a-user-gets-from-each-tool) give each
+2026-12-18, and "Open source" also from a search of GitHub and GitLab. The [sources](docs/research/existing-tools.md#what-a-user-gets-from-each-tool) give each
 tool's formats; please [report a cell](https://github.com/martinfrancois/seizurecheck/issues) that is wrong
 or out of date.
 
@@ -109,10 +111,10 @@ Bold marks every Yes, the widest platform coverage and the most rule sets.
 | Tool | Free | Open source | Runs on | Reads | Rule sets | Pass certificate |
 | --- | --- | --- | --- | --- | --- | --- |
 | seizurecheck | **✅&nbsp;Yes** | **✅&nbsp;Yes** | Installed: Linux, macOS, Windows | MP4, MOV, MKV, WebM, AVI, MXF, GIF [and&nbsp;more](#what-it-reads) | **6: [WCAG, Trace 2024 proposal, ISO, BT.1702, Ofcom, NHK/JBA](#rule-sets)** | ❌&nbsp;No |
-| [HardingFPA](https://www.hardingfpa.com/) | ❌&nbsp;No | ❌&nbsp;No | Installed: Windows, macOS | MP4, MOV, AVI, MXF | 3: BT.1702, Ofcom, Japan (NAB) | **✅&nbsp;Yes** |
+| [HardingFPA](https://www.hardingfpa.com/) | ❌&nbsp;No | ❌&nbsp;No | Installed: Windows, macOS | MP4, MOV, AVI, MXF | 3: BT.1702, Ofcom, Japan (NAB)&nbsp;³ | **✅&nbsp;Yes** |
 | [PEAT 1.6](https://trace.umd.edu/peat/) | **✅&nbsp;Yes**&nbsp;¹ | ❌&nbsp;No | Installed: Windows | AVI, uncompressed or with a codec installed on the computer | 1: WCAG | ❌&nbsp;No |
 | [EA IRIS](https://github.com/electronicarts/IRIS) | **✅&nbsp;Yes** | **✅&nbsp;Yes** | Installed: cross-platform | None named; its tests use MP4, AVI | 0: none named | ❌&nbsp;No |
-| [HardingTest.com](https://hardingtest.com/) | ❌&nbsp;No | ❌&nbsp;No | **Website (upload)** | ? | 3: BT.1702, Ofcom, Japan (NAB) | **✅&nbsp;Yes** |
+| [HardingTest.com](https://hardingtest.com/) | ❌&nbsp;No | ❌&nbsp;No | **Website (upload)** | MP4, MOV, MXF, AVI, MKV, [10&nbsp;more under Accepted Formats, no&nbsp;AV1](https://hardingtest.com/sign-up) | 3: BT.1702, Ofcom, Japan (NAB)&nbsp;³ | **✅&nbsp;Yes** |
 | [OnlineFlashTest.com](https://www.onlineflashtest.com/) | ❌&nbsp;No | ❌&nbsp;No | **Website (upload)** | MXF, MOV, [others through FFmpeg or DirectShow](https://www.onlineflashtest.com/AcceptedFormats.aspx) | 1: Ofcom | **✅&nbsp;Yes** |
 | [Video Audit](https://video-audit.com/free-tool) | **✅&nbsp;Yes**&nbsp;² | ❌&nbsp;No | **In the browser, no upload**&nbsp;² | MP4, MOV, WebM, MKV, AVI, M4V | 4: WCAG, Trace 2024 proposal, Ofcom, NHK/JBA | ❌&nbsp;No&nbsp;² |
 | [Flash Lint](https://github.com/rajathtirumangalam/flashlint) | **✅&nbsp;Yes** | **✅&nbsp;Yes** | **In the browser, no upload** | What your browser plays | 1: WCAG | ❌&nbsp;No |
@@ -120,7 +122,11 @@ Bold marks every Yes, the widest platform coverage and the most rule sets.
 ¹ Not for material made commercially for television, film, home entertainment or games.<br>
 ² The free tool in the browser; its [pricing page](https://video-audit.com/pricing#plans) lists
 fewer rule sets for it: WCAG, Trace 2024 proposal and part of Ofcom. Its cloud tiers, from $29 a
-month as early access, upload the video, and the Pro tier adds a pass certificate.
+month as early access, upload the video, and the Pro tier adds a pass certificate.<br>
+³ Harding's "Japan (NAB)" is the 2006 edition of the NHK/JBA guideline. NAB was the
+[former English name](https://web.archive.org/web/20240527221510/https://www.abu.org.my/portfolio-item/the-japan-commercial-broadcasters-association/)
+of the Japan Commercial Broadcasters Association (JBA, 日本民間放送連盟), which publishes the
+guideline with NHK. seizurecheck checks the 2020 revision, which adds a reading for HDR video.
 
 ### Where seizurecheck works differently
 
@@ -193,9 +199,15 @@ Replace `video.mp4` with your video's path. To enter it, type `seizurecheck` and
 - A video you made or exported: MP4 or MOV from a phone, filmed upright or sideways, a video
   editor or a screen recording.
 - An animation for a website or a game: GIF, animated WebP, APNG or AVIF.
-- Other video files: MKV, WebM, AVI, MXF, MPEG transport and program streams (TS, MPG), FLV, ASF,
-  Ogg, NUT and IVF.
-- Bare H.264, HEVC, AV1 (`.obu`), MPEG-1, MPEG-2 and MPEG-4 Part 2 streams.
+- Other video files: MKV, WebM, AVI, MXF, QT, 3GP, MPEG transport streams (TS, M2TS), MPEG
+  program streams (MPG, PS, VOB), FLV, ASF and WMV, Ogg, NUT, IVF and raw DV.
+- Bare H.264, HEVC, AV1 (`.obu`), MPEG-1, MPEG-2 (`.m2v`) and MPEG-4 Part 2 streams.
+
+The video inside can be H.264, AVC-Intra included, HEVC, AV1, VP8, VP9, ProRes, DNxHD, DNxHR,
+MPEG-1, MPEG-2, MPEG-4 Part 2, DV, DVCPRO50, DVCPRO HD, Motion JPEG, FFV1, Theora, WMV2 or
+uncompressed. seizurecheck goes by what a file holds, not by its name. It refuses RealMedia, GXF
+and AV1 in its Annex B form, and files that name other files to read, such as playlists and image
+sequences ([ADR 0079](docs/adr/0079-only-listed-containers-are-opened.md)).
 
 A still PNG, JPEG or WebP image opens, but with one frame it has no flashes to count, so
 seizurecheck refuses it with [exit code 2](docs/reading-the-output.md#exit-codes).
@@ -285,7 +297,7 @@ red flashes, SDR and HDR.
 
 | Identifier | Rule set and edition | Who it is for | Patterns | Also |
 | --- | --- | --- | --- | --- |
-| `wcag-2-3-1` | Success Criterion 2.3.1 of [WCAG 2.0](https://www.w3.org/TR/WCAG20/#seizure-does-not-violate), [2.1](https://www.w3.org/TR/WCAG21/#three-flashes-or-below-threshold) and [2.2](https://www.w3.org/TR/WCAG22/#three-flashes-or-below-threshold), one check for all three ([ADR 0010](docs/adr/0010-current-editions-only-one-wcag-choice.md)) | Websites and apps; US and EU accessibility rules [point to WCAG](docs/research/sources.md#law-naming-wcag-versions-context-for-the-editions-decision) | ❌&nbsp;No | |
+| `wcag-2-3-1` | Success Criterion 2.3.1 of [WCAG 2.0](https://www.w3.org/TR/WCAG20/#seizure-does-not-violate), [2.1](https://www.w3.org/TR/WCAG21/#three-flashes-or-below-threshold) and [2.2](https://www.w3.org/TR/WCAG22/#three-flashes-or-below-threshold), one check for all three ([ADR 0010](docs/adr/0010-current-editions-only-one-wcag-choice.md)) | Websites and apps; US and EU accessibility rules [point to WCAG](docs/research/sources.md#law-naming-wcag-versions-context-for-the-editions-decision) | ❌&nbsp;No | Success Criterion 2.3.1 is Level A; 2.3.2, 2.2.2 and 2.3.3 are not checked ([issue 393](https://github.com/martinfrancois/seizurecheck/issues/393)) |
 | `trace-2024` | [Trace Center 2024 proposal](https://github.com/traceRERC/pseGuidelines/blob/48d0c20f22a3333f64f444159b52c8c9eb097c71/pseGuidelines.md), not a standard | Phones, large screens, HDR and high frame rates ([digest](docs/standards/trace-2024-proposal.md)) | ❌&nbsp;No | |
 | `iso-9241-391` | [ISO 9241-391:2016](https://www.iso.org/standard/56350.html), first edition of 1 February 2016 | Any screen content; it names games ([digest](docs/standards/iso-9241-391-2016.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |
 | `itu-r-bt1702-3` | [ITU-R BT.1702-3](https://www.itu.int/rec/R-REC-BT.1702-3-202311-I/en) (11/2023) | Television; UK delivery rules accept it ([digest](docs/standards/itu-r-bt-1702-3.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |

@@ -337,6 +337,12 @@ encode mjpeg-420-full-range.avi yuv420p 64x32 3 -vf format=yuvj420p -c:v mjpeg -
 # B-frames in AVI: the container gives no presentation time for some frames.
 encode mpeg4-bframes.avi yuv420p 64x32 9 -c:v mpeg4 -q:v 4 -bf 2
 encode vp8.webm yuv420p 64x32 3 -c:v libvpx -crf 10 -b:v 400k
+# DNxHD takes only the frame sizes of its profiles, so the picture is scaled up to one of them.
+# DNxHR takes any size from 256 by 120. A DNxHD frame at 1280 by 720 is 300 kB, so it is one frame.
+encode dnxhd-720.mov yuv420p 64x32 1 -vf scale=1280:720:flags=bitexact -pix_fmt yuv422p \
+  -c:v dnxhd -b:v 60M
+encode dnxhr-lb.mov yuv420p 64x32 3 -vf scale=256:120:flags=bitexact -pix_fmt yuv422p \
+  -c:v dnxhd -profile:v dnxhr_lb
 
 # --- Transparency as a second coded picture -----------------------------------------------------
 # libvpx codes the opacity of a yuva420p frame as a second picture. The Matroska writer puts it
@@ -366,6 +372,22 @@ encode av1.ivf yuv420p 64x32 3 "${av1[@]}" -f ivf                              #
 encode h264.flv yuv420p 16x8 3 "${x264[@]}" -f flv                             # flv
 encode wmv2.asf yuv420p 64x32 3 -c:v wmv2 -q:v 4 -f asf                        # asf
 encode mpeg2.mxf yuv420p 64x32 3 -c:v mpeg2video -q:v 2 -f mxf                 # mxf
+encode mpeg4.3gp yuv420p 64x32 3 -c:v mpeg4 -q:v 4 -f 3gp                      # mov
+encode h264.m2ts yuv420p 64x32 9 -c:v libx264 -preset medium -crf 20 -f mpegts \
+  -mpegts_m2ts_mode 1                                                           # mpegts
+# DV holds only the picture sizes of its formats, so the test picture is scaled up to them: DV25
+# PAL is 720 by 576 in 4:2:0, DVCPRO50 the same size in 4:2:2, and DVCPRO HD 1080 is 1280 by 1080
+# in 4:2:2. A PAL DV25 frame is 144,000 bytes and the others are larger, so each file holds one
+# frame.
+for dv in dv25-pal:720x576:yuv420p dvcpro50-pal:720x576:yuv422p dvcprohd-1080:1280x1080:yuv422p; do
+  IFS=: read -r name dv_size dv_format <<<"$dv"
+  for container in mov avi; do
+    encode "$name.$container" yuv420p 64x32 1 -vf "scale=${dv_size/x/:}:flags=bitexact" \
+      -pix_fmt "$dv_format" -c:v dvvideo -f "$container"                        # mov, avi
+  done
+done
+encode dv25-pal.dv yuv420p 64x32 1 -vf scale=720:576:flags=bitexact -pix_fmt yuv420p \
+  -c:v dvvideo -f dv                                                            # dv
 encode theora.ogv yuv420p 64x32 3 -c:v libtheora -q:v 6 -f ogg                 # ogg
 # The first picture three times. The Theora encoder writes the second and third as packets
 # without data: each repeats the frame before.
@@ -384,6 +406,11 @@ encode still.png rgb24 16x8 1 -c:v png -f image2 -update 1                     #
 encode still.jpg yuv420p 64x32 1 -vf format=yuvj420p -c:v mjpeg -q:v 4 \
   -f image2 -update 1                                                          # jpeg_pipe
 encode still.webp rgba 16x8 1 -c:v libwebp -lossless 1 -f image2 -update 1     # webp_pipe
+
+# The same still PNG written twice. FFmpeg's png_pipe reader takes the second as a second
+# frame; seizurecheck refuses it with the byte where the second PNG starts.
+log still-written-twice.png
+cat "$media/still.png" "$media/still.png" >"$media/still-written-twice.png"
 
 # --- Timing -----------------------------------------------------------------------------------
 # 30,000/1,001 frames per second in Matroska's millisecond time base: the stored times are

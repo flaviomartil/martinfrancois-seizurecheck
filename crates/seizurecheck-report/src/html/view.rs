@@ -121,7 +121,7 @@ struct RuleSetView {
     notes: Vec<&'static str>,
     analysis_version: u32,
     failures: Vec<FailureView>,
-    warnings: Vec<String>,
+    warnings: Vec<WarningView>,
     interpretations: Vec<InterpretationView>,
     evidence_notes: Vec<InterpretationView>,
     window: Option<String>,
@@ -130,8 +130,21 @@ struct RuleSetView {
     chart: Chart,
 }
 
+/// A link from a failure or warning to the section of the fixing page for its kind.
+struct FixingLink {
+    url: String,
+    label: &'static str,
+}
+
+struct WarningView {
+    text: String,
+    fixing: FixingLink,
+}
+
 struct FailureView {
     heading: String,
+    /// What to change so this kind of failure passes.
+    fixing: FixingLink,
     clause: String,
     /// Which measurement of an interlaced file found the failure, when both were made.
     found_in: Option<&'static str>,
@@ -450,6 +463,9 @@ fn notes(rule_set: &RuleSetResult) -> Vec<&'static str> {
     if !rule_set.pattern_rule {
         notes.push("The text has no pattern rule, so this verdict says nothing about patterns.");
     }
+    if rule_set.id == "wcag-2-3-1" {
+        notes.push("Success Criterion 2.3.1, Level A. 2.3.2 and 2.2.2 are not checked.");
+    }
     notes.extend(verdict_under_lenient_readings(rule_set));
     notes
 }
@@ -469,7 +485,7 @@ fn summary_row(rule_set: &RuleSetResult) -> SummaryRow {
                 first
                     .measurements
                     .iter()
-                    .map(measurement)
+                    .map(|measurement| measurement_against(measurement, Some(&first.limit)))
                     .collect::<Vec<_>>()
                     .join(", "),
                 failure_area(first),
@@ -502,6 +518,38 @@ pub(crate) fn kind_label(kind: FailureKind) -> &'static str {
         FailureKind::StationaryPattern => "Stationary pattern",
         FailureKind::ChangingPattern => "Changing pattern",
     }
+}
+
+/// A link to the fixing page's section for a failure or warning kind. The anchor is the heading's
+/// GitHub anchor, and a test checks that every kind's anchor is a heading of the page.
+fn fixing_link(anchor: &str, label: &'static str) -> FixingLink {
+    FixingLink {
+        url: format!("{}#{anchor}", crate::fixing_a_failure_url()),
+        label,
+    }
+}
+
+fn failure_fixing(kind: FailureKind) -> FixingLink {
+    let (anchor, label) = match kind {
+        FailureKind::LuminanceFlash => ("luminance-flashes", "luminance flashes"),
+        FailureKind::RedFlash => ("red-flashes", "red flashes"),
+        FailureKind::SceneChange => ("scene-changes", "scene changes"),
+        FailureKind::StationaryPattern => ("stationary-patterns", "a stationary pattern"),
+        FailureKind::ChangingPattern => ("changing-patterns", "a changing pattern"),
+    };
+    fixing_link(anchor, label)
+}
+
+fn warning_fixing(kind: WarningKind) -> FixingLink {
+    let (anchor, label) = match kind {
+        WarningKind::ExtendedFlashing => ("extended-flashing", "extended flashing"),
+        WarningKind::RelaxedTier => ("relaxed-tier", "the relaxed tier"),
+        WarningKind::PatternsAddUp => ("patterns-that-add-up", "patterns that add up"),
+        WarningKind::UncountedPattern => ("uncounted-pattern", "an uncounted pattern"),
+        WarningKind::FlowingPattern => ("flowing-pattern", "a flowing pattern"),
+        WarningKind::ShortPattern => ("short-pattern", "a short pattern"),
+    };
+    fixing_link(anchor, label)
 }
 
 /// What a count of this kind counts, in a sentence such as "8 transitions in one second".
@@ -571,6 +619,14 @@ pub(crate) const RECOMMENDATION: &str =
     "The clause is a recommendation; seizurecheck reports a pattern over its limits as a failure.";
 
 pub(crate) fn measurement(measurement: &Measurement) -> String {
+    measurement_against(measurement, None)
+}
+
+/// A measurement against its limit, and the limit the failure broke where the caller knows it.
+/// Under the strength or the duration limit of a relaxed tier the transitions count is the one
+/// above which the tier applies, which no count limit of its own caps, so it reads
+/// "(more than 6)": above 6 the tier applies, and the strength or the duration decides.
+fn measurement_against(measurement: &Measurement, broken: Option<&Limit>) -> String {
     let (measured, limit) = format::against(
         measurement.measured.value(),
         measurement.limit.value(),
@@ -582,10 +638,15 @@ pub(crate) fn measurement(measurement: &Measurement) -> String {
         measured
     };
     match measurement.quantity {
-        Quantity::TransitionsInOneSecond => format!(
-            "{measured} transitions in one second ({})",
-            format::limit(measurement.comparison, &limit)
-        ),
+        Quantity::TransitionsInOneSecond => {
+            let against = match broken {
+                Some(Limit::RelaxedStrength { .. } | Limit::RelaxedDuration { .. }) => {
+                    format::failing(measurement.comparison, &limit)
+                }
+                _ => format::limit(measurement.comparison, &limit),
+            };
+            format!("{measured} transitions in one second ({against})")
+        }
         Quantity::SceneChangesInOneSecond => format!(
             "{measured} scene changes in one second ({})",
             format::limit(measurement.comparison, &limit)
@@ -691,9 +752,14 @@ pub(crate) fn time_range_note(range: TimeRange) -> String {
 pub(crate) fn time_range_sentences(range: TimeRange) -> [String; 4] {
     [
         format!(
-            "Only part of the file was checked: from {} to {}.",
+            "Only part of the file was checked: from {} to {}{}.",
             format::time(range.from),
-            format::time(range.to)
+            format::time(range.to),
+            if range.ends_at_the_file_end {
+                ", where the file ends"
+            } else {
+                ""
+            }
         ),
         format!(
             "seizurecheck read from {}, so that the flashes and patterns just before the range \
@@ -803,7 +869,14 @@ fn rule_set_view(
             .enumerate()
             .map(|(index, failure)| failure_view(rule_set, index, failure, stills_by_failure))
             .collect(),
-        warnings: rule_set.warnings.iter().map(warning_text).collect(),
+        warnings: rule_set
+            .warnings
+            .iter()
+            .map(|warning| WarningView {
+                text: warning_text(warning),
+                fixing: warning_fixing(warning.kind),
+            })
+            .collect(),
         interpretations: rule_set
             .interpretations
             .iter()
@@ -939,11 +1012,16 @@ fn failure_view(
             format::time(failure.start),
             format::time(failure.end)
         ),
+        fixing: failure_fixing(failure.kind),
         clause: format!("Clause: {}", failure.clause),
         found_in: failure.found_in.map(found_in),
         recommendation: failure.recommendation_in_words(),
         limit: limit(failure),
-        measurements: failure.measurements.iter().map(measurement).collect(),
+        measurements: failure
+            .measurements
+            .iter()
+            .map(|measurement| measurement_against(measurement, Some(&failure.limit)))
+            .collect(),
         area: labelled_area(failure),
         found: failure.pattern_found_in_words(),
         lenient: lenient_readings(failure, &rule_set.interpretations),
@@ -1503,4 +1581,55 @@ fn about(report: &Report) -> Vec<Fact> {
         );
     }
     facts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FAILURE_KINDS: [FailureKind; 5] = [
+        FailureKind::LuminanceFlash,
+        FailureKind::RedFlash,
+        FailureKind::SceneChange,
+        FailureKind::StationaryPattern,
+        FailureKind::ChangingPattern,
+    ];
+
+    const WARNING_KINDS: [WarningKind; 6] = [
+        WarningKind::ExtendedFlashing,
+        WarningKind::RelaxedTier,
+        WarningKind::PatternsAddUp,
+        WarningKind::UncountedPattern,
+        WarningKind::FlowingPattern,
+        WarningKind::ShortPattern,
+    ];
+
+    /// The anchors GitHub gives the page's second-level headings, which are simple words.
+    fn section_anchors(page: &str) -> Vec<String> {
+        page.lines()
+            .filter_map(|line| line.strip_prefix("## "))
+            .map(|heading| heading.to_lowercase().replace(' ', "-"))
+            .collect()
+    }
+
+    #[test]
+    fn every_kind_links_to_a_section_of_the_fixing_page() {
+        // The link is the kind's anchor in the fixing page, so it resolves when the page has a
+        // heading with that anchor.
+        let page = include_str!("../../../../docs/fixing-a-failure.md");
+        let anchors = section_anchors(page);
+        let check = |link: FixingLink, kind: &str| {
+            let anchor = link.url.rsplit('#').next().expect("an anchor");
+            assert!(
+                anchors.iter().any(|found| found == anchor),
+                "no section for {kind}: {anchor}"
+            );
+        };
+        for kind in FAILURE_KINDS {
+            check(failure_fixing(kind), &format!("{kind:?}"));
+        }
+        for kind in WARNING_KINDS {
+            check(warning_fixing(kind), &format!("{kind:?}"));
+        }
+    }
 }
