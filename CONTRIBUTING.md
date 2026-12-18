@@ -30,12 +30,17 @@ can accept. So every contribution takes one of these paths:
 - **Small fix**: a bug fix, a typo, a docs improvement or a similar small change needs no issue.
   Open a pull request straight away. If an issue for it already exists, claim that issue first as
   described in [Solve an issue](#solve-an-issue).
-- **Existing issue**: claim it with `/take` and wait for the assignment before you open a pull
-  request (see [Solve an issue](#solve-an-issue)).
+- **Existing issue**: check the assignment first. If the issue is available, use `/take`
+  as described in [Solve an issue](#solve-an-issue).
 - **New feature**: start a thread in the
   [Ideas discussions](https://github.com/martinfrancois/seizurecheck/discussions/categories/ideas).
-  Once I approve the feature there, I open an issue for it, and you claim that issue with `/take`.
-  Open a pull request for a feature only once its issue is approved and assigned to you.
+  If you want to implement it, say so there. Once I approve a feature, I open an issue for it
+  and check the discussion for volunteers.
+
+When reporting a bug, tick **Implementation** if you want to fix it. I'll check the report and
+whether the work is available before assigning it. For either a bug or a feature, wait for
+assignment before starting. If I assign you the issue, you can skip `/take`. The pull request
+still goes through review.
 
 ## Solve an issue
 
@@ -45,8 +50,17 @@ For a first contribution, look for `good first issue` in that list.
 
 Check the issue's **Development** section for a pull request that already addresses it.
 To claim the issue, comment `/take` on a line of its own and wait for the bot to assign you
-before you open a pull request. You can hold up to three open issues at a time. If the bot
-declines your claim, its reply explains why.
+before you open a pull request. If the bot declines your claim, its reply explains why.
+
+You can hold three issues without an open pull request. Your own open pull requests
+in this repository, including drafts, free up those slots. Link the issue in GitHub
+or reference it in the title, description or a commit message. For example, write
+`Part of #123` for partial work. A comment alone does not count.
+
+If six assigned issues each have your open pull request, you can claim three more.
+Even at the limit, you can claim an available issue your open pull request covers.
+If you close the pull request and the issue stays open, it counts again unless
+another open pull request of yours covers it.
 
 If you haven't opened a pull request for the issue 14 days after you were assigned (or after your
 last comment there), the bot asks in the issue whether you're still working on it. Reply there or

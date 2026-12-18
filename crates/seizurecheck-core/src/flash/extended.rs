@@ -231,4 +231,15 @@ mod tests {
         // frame 1 only, and the span that ends at 10 s frame 2 only.
         assert_eq!(warnings(&[(0, false), (10, true), (55, true)]), [(1, 2)]);
     }
+
+    #[test]
+    fn spans_whose_frames_near_the_limit_are_one_frame_apart_make_two_warnings() {
+        // Frame 0 is near the limit from 0 s to 4 s, and the span that ends at 5 s warns of it.
+        // Frame 1 is not near. Frame 2 is near from 5 s to 9 s, and the span that ends at 9 s no
+        // longer holds frame 0.
+        assert_eq!(
+            warnings(&[(0, true), (40, false), (50, true), (90, false)]),
+            [(0, 0), (2, 2)]
+        );
+    }
 }
